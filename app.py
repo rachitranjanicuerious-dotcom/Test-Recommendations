@@ -17,9 +17,7 @@ from node import (
 )
 
 from ai_recommendations import (
-    calculate_patent_analytics,
-    generate_ai_recommendations,
-    generate_ai_recommendations_report
+    render_ai_recommendations_page
 )
 
 from graph import workflow
@@ -126,7 +124,6 @@ def is_credit_exhaustion_error(error):
     ]
 
     return any(term in message for term in credit_indicators)
-
 
 # ============================================================
 # PROJECT-SPECIFIC FEW-SHOT EXAMPLE VALIDATION
@@ -236,7 +233,8 @@ def load_project_few_shot_examples(uploaded_file):
         "H",
         "M+",
         "L",
-        "NR"
+        "NR",
+        " "
     }
 
     invalid_rows = examples_df[
@@ -671,7 +669,8 @@ def render_cards(items):
             render_html(
                 ui.info_card(title, value)
             )
-            
+
+
 # ============================================================
 # RESULTS REVIEW AND APPROVAL
 # ============================================================
@@ -704,8 +703,8 @@ def render_results_review():
         )
 
         final_df = pd.DataFrame(
-                  st.session_state.final_results
-            )
+            st.session_state.final_results
+        )
 
         st.dataframe(
             final_df,
@@ -719,6 +718,19 @@ def render_results_review():
             "RelevanceIQ_Final_Results.csv",
             "text/csv",
             key="download_approved_results"
+        )
+
+        # AI Recommendations is available only after the results
+        # have been approved.
+        st.divider()
+        st.button(
+            "AI Recommendations",
+            type="primary",
+            use_container_width=True,
+            key="open_ai_recommendations",
+            on_click=lambda: st.session_state.update(
+                show_ai_recommendations=True
+            ),
         )
 
         return
@@ -861,80 +873,44 @@ def render_results_review():
 
                 return
 
-            # Save the edited results.
+            # Validate portfolio/result alignment before modifying session state.
             approved_df = edited_df.copy()
 
-            st.session_state.final_results = (
-                approved_df.to_dict(orient="records")
-            )
+            portfolio_results = st.session_state.portfolio_results_by_index
+            sorted_indices = sorted(portfolio_results)
+            approved_records = approved_df.to_dict(orient="records")
 
-            st.session_state.results = (
-                approved_df.to_dict(orient="records")
-            )
-
-            # ------------------------------------------------
-            # UPDATE RAW PORTFOLIO RESULTS
-            # ------------------------------------------------
-
-            # Keep the portfolio data consistent with the
-            # manually approved classifications.
-
-            for index, edited_result in zip(
-                sorted(
-                    st.session_state.portfolio_results_by_index
-                ),
-                approved_df.to_dict(orient="records")
-            ):
-
-                original_result = (
-                    st.session_state.portfolio_results_by_index[
-                        index
-                    ]
+            if len(sorted_indices) != len(approved_records):
+                st.error(
+                    "The approved results do not match the portfolio results. "
+                    "Please verify the analysis results before approving."
                 )
+                return
 
-                original_result["relevance"] = (
-                    edited_result["Relevance"]
-                )
+            for index, edited_result in zip(sorted_indices, approved_records):
 
-                original_result["confidence"] = (
-                    edited_result["Confidence"]
-                )
+                portfolio_results[index].update({
+                    "relevance": edited_result["Relevance"],
+                    "confidence": edited_result["Confidence"],
+                    "rationale": edited_result["Rationale"],
+                    "reasoning": edited_result["Reasoning"],
+                    "relevance_framework_only": edited_result["Relevance_Framework_Only"],
+                    "confidence_framework_only": edited_result["Confidence_Framework_Only"],
+                    "rationale_framework_only": edited_result["Rationale_Framework_Only"],
+                    "reasoning_framework_only": edited_result["Reasoning_Framework_Only"]
+                })
 
-                original_result["rationale"] = (
-                    edited_result["Rationale"]
-                )
-
-                original_result["reasoning"] = (
-                    edited_result["Reasoning"]
-                )
-
-                original_result["relevance_framework_only"] = (
-                    edited_result["Relevance_Framework_Only"]
-                )
-
-                original_result["confidence_framework_only"] = (
-                    edited_result["Confidence_Framework_Only"]
-                )
-
-                original_result["rationale_framework_only"] = (
-                    edited_result["Rationale_Framework_Only"]
-                )
-
-                original_result["reasoning_framework_only"] = (
-                    edited_result["Reasoning_Framework_Only"]
-                )
-
+            # Save only after validation and synchronization succeed.
+            st.session_state.final_results = approved_records
+            st.session_state.results = approved_records
             st.session_state.final_results_approved = True
 
-            st.success(
-                "Final results approved successfully."
-            )
-
+            st.success("Final results approved successfully.")
             st.rerun()
 
 
 # ============================================================
-# AI RECOMMENDATIONS STYLING
+# AI RECOMMENDATIONS STYLING (legacy inline display helpers)
 # ============================================================
 
 render_html("""
@@ -1076,7 +1052,7 @@ render_html("""
 
 
 # ============================================================
-# RECOMMENDATION DISPLAY HELPERS
+# RECOMMENDATION DISPLAY HELPERS (legacy, currently unused)
 # ============================================================
 
 def get_priority_class(priority):
@@ -1335,7 +1311,7 @@ def display_recommendation_content(recommendations):
 
 
 # ============================================================
-# PORTFOLIO ANALYTICS
+# PORTFOLIO ANALYTICS (legacy, currently unused)
 # ============================================================
 
 def display_portfolio_analytics(analytics):
@@ -1841,8 +1817,11 @@ if "final_results_approved" not in st.session_state:
     st.session_state.final_results_approved = False
 
 if "final_results" not in st.session_state:
-    st.session_state.final_results = None    
+    st.session_state.final_results = None
 
+# Opens the deck-style AI Recommendations page (after results approval)
+if "show_ai_recommendations" not in st.session_state:
+    st.session_state.show_ai_recommendations = False
 
 # ============================================================
 # DATABASE
@@ -1850,19 +1829,14 @@ if "final_results" not in st.session_state:
 
 create_table()
 
-# restore_latest_analysis_checkpoint()
-
-# if st.session_state.get("checkpoint_restore_error"):
-
-#     st.warning(
-#         "A previous analysis checkpoint could not be restored: "
-#         f"{st.session_state.checkpoint_restore_error}"
-#     )
-
-
 # ============================================================
 # SIDEBAR
 # ============================================================
+
+def _leave_ai_recommendations():
+    """Any sidebar navigation click returns to the normal pages."""
+    st.session_state.show_ai_recommendations = False
+
 
 with st.sidebar:
 
@@ -1883,7 +1857,8 @@ with st.sidebar:
             "RelevanceIQ"
         ],
         key="active_tool",
-        label_visibility="collapsed"
+        label_visibility="collapsed",
+        on_change=_leave_ai_recommendations,
     )
 
     if active_tool == "RelevanceIQ":
@@ -1900,7 +1875,8 @@ with st.sidebar:
                 "Database"
             ],
             key="page",
-            label_visibility="collapsed"
+            label_visibility="collapsed",
+            on_change=_leave_ai_recommendations,
         )
 
     else:
@@ -1926,24 +1902,46 @@ with st.sidebar:
 
         st.rerun()
 
-
 # ============================================================
 # TOOL ROUTING
 # ============================================================
 
+# 1. PATENT RETRIEVAL
 if active_tool == "Patent Retrieval":
 
     render_patent_retrieval()
 
     st.stop()
 
+# 2. RELEVANCEIQ
+elif active_tool == "RelevanceIQ":
+
+    # AI Recommendations page: opened only by the button shown after
+    # the results have been approved.
+    if (
+        st.session_state.get("show_ai_recommendations")
+        and st.session_state.get("final_results_approved")
+        and st.session_state.get("final_results")
+    ):
+        # Use the full portfolio records (they contain the claim
+        # comparisons); human edits were already synced into them
+        # when the results were approved.
+        portfolio = st.session_state.portfolio_results_by_index
+        portfolio_results = [portfolio[i] for i in sorted(portfolio)]
+
+        render_ai_recommendations_page(
+            patent_results=portfolio_results,
+            product_description=st.session_state.get(
+                "product_description", ""
+            ),
+        )
+        st.stop()
 
 # ============================================================
 # TOP HEADER
 # ============================================================
 
 render_html(ui.top_header())
-
 
 # ============================================================
 # DATABASE PAGE
@@ -2066,22 +2064,7 @@ if page == "Results":
             )
         )
 
-        # st.dataframe(
-        #     result_df,
-        #     use_container_width=True,
-        #     hide_index=True
-        # ) 
-
         render_results_review()
-
-        # st.download_button(
-        #     "Download Results",
-        #     result_df.to_csv(index=False),
-        #     "RelevanceIQ_Results.csv",
-        #     "text/csv",
-        #     key="download_results",
-        #     on_click="ignore"
-        # )
 
     else:
 
@@ -2197,32 +2180,6 @@ with col2:
             )
 
 
-# # ============================================================
-# # FRAMEWORK
-# # ============================================================
-
-# render_html(
-#     ui.section(
-#         3,
-#         "Relevance Framework",
-#         "Define the criteria that will be used to determine "
-#         "patent relevance."
-#     )
-# )
-
-# # relevance_framework = st.text_area(
-#     "Relevance Framework",
-#     value=st.session_state.relevance_framework,
-#     height=220,
-#     placeholder=(
-#         "Enter the relevance framework used to classify "
-#         "patents as H, M+, L or NR..."
-#     ),
-#     label_visibility="collapsed",
-#     key="relevance_framework_input"
-# )
-
-
 # ========================================================
 # PROJECT-SPECIFIC FEW-SHOT EXAMPLES
 # ============================================================
@@ -2240,206 +2197,6 @@ project_examples_file = st.file_uploader(
         "These examples supplement the existing generic examples."
     )
 )
-
-
-# # ============================================================
-# # RUN ANALYSIS
-# # ============================================================
-
-# st.markdown(
-#     "<br>",
-#     unsafe_allow_html=True
-# )
-
-# run_col1, run_col2, run_col3 = st.columns([1, 2, 1])
-
-# with run_col2:
-
-#     run = st.button(
-#         "Run Relevance Analysis",
-#         use_container_width=True,
-#         key="run_analysis_button"
-#     )
-
-
-# if run:
-
-#     if analysis_source != "retrieval" and uploaded_file is None:
-
-#         st.warning(
-#             "Please upload an Excel file containing the patents."
-#         )
-
-#         st.stop()
-
-#     if not product_description.strip():
-
-#         st.warning(
-#             "Please enter the product description."
-#         )
-
-#         st.stop()
-
-#     # if not relevance_framework.strip():
-
-#     #     st.warning(
-#     #         "Please provide the relevance framework."
-#     #     )
-
-#     #     st.stop()
-
-#     # --------------------------------------------------------
-#     # LOAD PROJECT-SPECIFIC FEW-SHOT EXAMPLES
-#     # --------------------------------------------------------
-
-#     project_examples_json = None
-
-#     if project_examples_file is not None:
-
-#         try:
-
-#             project_examples_json = load_project_few_shot_examples(
-#                 project_examples_file
-#             )
-
-#             st.success(
-#                 "Project-specific few-shot examples loaded successfully."
-#             )
-
-#         except Exception as e:
-
-#             st.error(
-#                 f"Unable to load project-specific few-shot examples: {e}"
-#             )
-
-#             st.stop()
-
-#     # --------------------------------------------------------
-#     # LOAD PATENT DATASET
-#     # --------------------------------------------------------
-
-#     if analysis_source == "retrieval":
-
-#         uploaded_df = prepare_retrieval_for_relevanceiq(
-#             st.session_state["patent_search_candidates"]
-#         )
-
-#     else:
-
-#         try:
-
-#             uploaded_df = pd.read_excel(uploaded_file)
-
-#             uploaded_df = uploaded_df.astype(object)
-
-#             uploaded_df = uploaded_df.where(
-#                 pd.notna(uploaded_df),
-#                 None
-#             )
-
-#         except Exception as e:
-
-#             st.error(
-#                 f"Unable to read the Excel file: {e}"
-#             )
-
-#             st.stop()
-
-#     uploaded_df = normalize_dataframe_for_state(
-#         uploaded_df
-#     )
-
-#     if uploaded_df.empty:
-
-#         st.warning(
-#             "The uploaded Excel file does not contain "
-#             "any patent rows."
-#         )
-
-#         st.stop()
-
-#     required_columns = [
-#         "Publication Number",
-#         "Title",
-#         "Abstract",
-#         "Independent Claims",
-#         "All Claims",
-#     ]
-
-#     missing_columns = [
-#         column
-#         for column in required_columns
-#         if column not in uploaded_df.columns
-#     ]
-
-#     if missing_columns:
-
-#         st.error(
-#             "The uploaded Excel file is missing the following "
-#             f"required columns: {', '.join(missing_columns)}"
-#         )
-
-#         st.stop()
-
-#     # --------------------------------------------------------
-#     # SAVE SESSION DATA
-#     # --------------------------------------------------------
-
-#     st.session_state.df = uploaded_df
-
-#     st.session_state.product_description = product_description
-
-#     # st.session_state.relevance_framework = relevance_framework
-
-#     # Save the uploaded project-specific examples.
-#     # None means generic examples only.
-#     st.session_state.project_few_shot_examples = (
-#         project_examples_json
-#     )
-
-#     st.session_state.results = []
-
-#     st.session_state.results_by_index = {}
-
-#     st.session_state.failed_patents = {}
-
-#     st.session_state.portfolio_results_by_index = {}
-
-#     st.session_state.portfolio_analytics = None
-
-#     st.session_state.ai_recommendations = None
-
-#     st.session_state.portfolio_recommendations_report = None
-
-#     st.session_state.current_index = 0
-
-#     st.session_state.primary_product_features = []
-
-#     st.session_state.secondary_product_features = []
-
-#     st.session_state.product_features_approved = False
-
-#     st.session_state.analysis_started = True
-
-#     st.session_state.analysis_error = False
-
-#     st.session_state.credit_exhausted = False
-
-#     st.session_state.checkpoint_available = False
-
-#     st.session_state.checkpoint_save_error = None
-
-#     st.session_state.checkpoint_restore_checked = True
-
-#     st.session_state.session_id = str(uuid.uuid4())
-
-#     # Save the uploaded dataset, project examples and input parameters
-#     # before any API call.
-#     auto_save_analysis_checkpoint(
-#         status="in_progress"
-#     )
-
-#     st.rerun()
 
 
 # ============================================================
@@ -2585,12 +2342,12 @@ Product Description:
 
 # ============================================================
 # RELEVANCE FRAMEWORK FROM DESCRIPTION
-# ============================================================    
+# ============================================================
 
 render_html(
     ui.section(
         3,
-        "Relevance Framework" ,
+        "Relevance Framework",
         "Generate an initial framework using AI and edit it to reflect the intended scope of the FTO analysis."
     )
 )
@@ -2604,9 +2361,9 @@ if "relevance_framework_input" not in st.session_state:
 # Generate framework button
 generate_framework = st.button(
     "Generate Relevance Framework",
-    use_container_width = True,
-    key = "generate_framework_button",
-    disabled = not bool(product_description.strip())
+    use_container_width=True,
+    key="generate_framework_button",
+    disabled=not bool(product_description.strip())
 )
 
 if generate_framework:
@@ -2688,25 +2445,21 @@ NR - NOT RELEVANT
 
             response = llm.invoke(
                 [
-                HumanMessage(content = framework_prompt)
-            ]
+                    HumanMessage(content=framework_prompt)
+                ]
             )
 
             generated_framework = response.content.strip()
 
             if not generated_framework:
                 raise ValueError(
-                     "The LLM returned an empty framework."
+                    "The LLM returned an empty framework."
                 )
 
             # Populate the editable text area.
             st.session_state.relevance_framework_input = (
                 generated_framework
             )
-
-            # st.session_state.relevance_framework = (
-            #     generated_framework
-            # )
 
             st.success(
                 "Relevance framework generated successfully. "
@@ -2718,12 +2471,12 @@ NR - NOT RELEVANT
 
 relevance_framework = st.text_area(
     "Review and Edit Relevance Framework",
-    height = 350,
-    placeholder = (
+    height=350,
+    placeholder=(
         "Generate a framework or enter your own inclusion and exclusion criteria.."
-    ) ,
-    label_visibility = "collapsed" ,
-    key = "relevance_framework_input"
+    ),
+    label_visibility="collapsed",
+    key="relevance_framework_input"
 )
 
 # Keep the edited framework in session state.
@@ -2763,6 +2516,13 @@ if run:
 
         st.stop()
 
+    if not relevance_framework.strip():
+        st.warning(
+            "Please generate or enter a relevance framework "
+            "before running the patent analysis."
+        )
+        st.stop()
+
     if not product_description.strip():
 
         st.warning(
@@ -2776,15 +2536,8 @@ if run:
     # --------------------------------------------------------
 
     st.session_state.final_results_approved = False
-    st.session_state.final_results = None    
-
-    # if not relevance_framework.strip():
-
-    #     st.warning(
-    #         "Please provide the relevance framework."
-    #     )
-
-    #     st.stop()
+    st.session_state.final_results = None
+    st.session_state.show_ai_recommendations = False
 
     # --------------------------------------------------------
     # LOAD PROJECT-SPECIFIC FEW-SHOT EXAMPLES
@@ -2886,8 +2639,6 @@ if run:
     st.session_state.df = uploaded_df
 
     st.session_state.product_description = product_description
-
-    # st.session_state.relevance_framework = relevance_framework
 
     # Save the uploaded project-specific examples.
     # None means generic examples only.
@@ -3282,22 +3033,7 @@ if st.session_state.analysis_started:
             "All patents have been processed successfully."
         )
 
-    st.session_state.analysis_started = False    
-
-    # if not result_df.empty:
-
-    #     st.success(
-    #     "Patent analysis completed successfully. "
-    #     "Navigate to the Results page to review and edit the results."
-    #     )
-        # st.download_button(
-        #     "Download Results",
-        #     result_df.to_csv(index=False),
-        #     "RelevanceIQ_Results.csv",
-        #     "text/csv",
-        #     key="download_final_results",
-        #     on_click="ignore"
-        # )
+    st.session_state.analysis_started = False
 
     if st.session_state.checkpoint_save_error:
 
@@ -3342,150 +3078,6 @@ if (
         )
 
         st.rerun()
-# ============================================================
-# AI GENERATED RECOMMENDATIONS
-# ============================================================
-
-if (
-    not st.session_state.analysis_started
-    and st.session_state.final_results_approved
-    and st.session_state.df is not None
-    and len(st.session_state.portfolio_results_by_index)
-        == len(st.session_state.df)
-    and len(st.session_state.df) > 0
-    and not st.session_state.failed_patents
-):
-
-    st.divider()
-
-    render_html(
-        ui.section(
-            "AI",
-            "AI Generated Recommendations",
-            "Consolidated portfolio analytics and AI-generated "
-            "recommendations based on the completed patent analysis."
-        )
-    )
-
-    if st.button(
-        "Generate AI Recommendations",
-        use_container_width=True,
-        key="generate_ai_recommendations"
-    ):
-
-        try:
-
-            portfolio_results = [
-                st.session_state.portfolio_results_by_index[i]
-                for i in sorted(
-                    st.session_state.portfolio_results_by_index
-                )
-            ]
-
-            with st.spinner(
-                "Analysing patent portfolio and generating recommendations..."
-            ):
-
-                analytics, recommendations = generate_ai_recommendations(
-                    portfolio_results,
-                    st.session_state.product_description
-                )
-
-                st.session_state.portfolio_analytics = (
-                    make_serializable(analytics)
-                )
-
-                st.session_state.ai_recommendations = (
-                    make_serializable(recommendations)
-                )
-
-                report = generate_ai_recommendations_report(
-                    patent_results=portfolio_results,
-                    product_description=(
-                        st.session_state.product_description
-                    ),
-                    analytics=analytics,
-                    recommendations=recommendations
-                )
-
-                st.session_state.portfolio_recommendations_report = report
-
-            st.success(
-                "AI recommendations and portfolio analytics generated successfully."
-            )
-
-        except Exception as e:
-
-            st.error(
-                f"Unable to generate AI recommendations: {e}"
-            )
-
-    # ========================================================
-    # DISPLAY PORTFOLIO ANALYTICS
-    # ========================================================
-
-    if st.session_state.portfolio_analytics is not None:
-
-        st.divider()
-
-        render_html("""
-        <div class="analytics-heading">
-            Portfolio Analytics
-        </div>
-        """)
-
-        display_portfolio_analytics(
-            st.session_state.portfolio_analytics
-        )
-
-    # ========================================================
-    # DISPLAY AI RECOMMENDATIONS
-    # ========================================================
-
-    if st.session_state.ai_recommendations is not None:
-
-        st.divider()
-
-        render_html("""
-        <div class="analytics-heading">
-            AI Recommendations
-        </div>
-        """)
-
-        display_recommendation_content(
-            st.session_state.ai_recommendations
-        )
-
-    # ========================================================
-    # DOWNLOAD WORD REPORT
-    # ========================================================
-
-    if st.session_state.portfolio_recommendations_report is not None:
-
-        st.divider()
-
-        render_html("""
-        <div class="analytics-heading">
-            Download Portfolio Report
-        </div>
-        """)
-
-        st.download_button(
-            label="Download AI Recommendations Report",
-
-            data=st.session_state.portfolio_recommendations_report,
-
-            file_name="RelevanceIQ_AI_Recommendations.docx",
-
-            mime=(
-                "application/vnd.openxmlformats-officedocument."
-                "wordprocessingml.document"
-            ),
-
-            use_container_width=True,
-
-            key="download_ai_recommendations"
-        )
 
 # ============================================================
 # FOOTER

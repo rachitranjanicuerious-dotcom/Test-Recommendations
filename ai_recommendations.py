@@ -1,4 +1,5 @@
 import re
+import streamlit as st
 from matplotlib.ticker import MultipleLocator
 from matplotlib.ticker import MaxNLocator
 import json
@@ -9,7 +10,7 @@ from state import RelevanceState
 from io import BytesIO
 from collections import defaultdict
 from typing import Literal
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from langchain_core.messages import (
     HumanMessage,
     SystemMessage
@@ -35,29 +36,51 @@ import textwrap
 import difflib
 from llm import llm
 
+
 class FeatureRecommendation(BaseModel):
-
     product_feature: str
-    priority: Literal[
-        "Highest",
-        "High",
-        "Moderate",
-        "Lower"
-    ]
-
+    priority: Literal["Highest", "High", "Moderate", "Lower"]
     analysis: str
-    recommendation: str
+    supporting_publication_numbers: list[str]
+    technical_importance_score: int = Field(default=0, ge=0, le=5)
+    evidence_strength_score: int = Field(default=0, ge=0, le=5)
+
+
+class DesignAlternative(BaseModel):
+    existing_approach: str
+    patent_limitations: str
+    alternative_approach: str
+    technical_rationale: str
     supporting_publication_numbers: list[str]
 
-class AIRecommendationsOutput(BaseModel):
 
+class PortfolioInsight(BaseModel):
+    title: str
+    observation: str
+    technical_significance: str
+    supporting_publication_numbers: list[str]
+
+
+class StrategicAction(BaseModel):
+    action: str
+    priority: Literal["High", "Medium", "Low"]
+    timeline: Literal["Immediate", "Short-term", "Medium-term"]
+    rationale: str
+    associated_features: list[str]
+    supporting_publication_numbers: list[str]
+    expected_outcome: str
+    suggested_team: str
+
+
+class AIRecommendationsOutput(BaseModel):
     executive_summary: str
-    highest_priority_features: list[FeatureRecommendation]
-    lower_priority_features: list[FeatureRecommendation]
-    recommendations: list[str]
-    potential_design_alternatives: list[str]
-    additional_investigation_areas: list[str]
-    conclusion: str
+    critical_features: list[FeatureRecommendation]
+    design_alternatives: list[DesignAlternative]
+    portfolio_insights: list[PortfolioInsight]
+    strategic_actions: list[StrategicAction]
+    final_assessment: str
+    unresolved_uncertainties: list[str]
+
 
 ai_recommendations_parser = PydanticOutputParser(
     pydantic_object=AIRecommendationsOutput
@@ -65,11 +88,14 @@ ai_recommendations_parser = PydanticOutputParser(
 
 # ----------------- schemas for feature consolidation ------------------
 
+
 class CanonicalFeatures(BaseModel):
     features: list[str]
 
+
 class FeatureMapping(BaseModel):
     mapping: dict[str, str]
+
 
 canonical_features_parser = PydanticOutputParser(
     pydantic_object=CanonicalFeatures
@@ -85,27 +111,17 @@ OTHER_FEATURE_LABEL = "Other"
 # 6.2 HELPER FUNCTIONS
 # ============================================================
 
-def _get_value(record, key, default=None):
 
+def _get_value(record, key, default=None):
     """
     Safely retrieve values from dictionaries or Pydantic objects.
     """
 
     if isinstance(record, dict):
-
         return record.get(key, default)
 
     return getattr(record, key, default)
 
-
-def _normalize_feature(feature):
-    """
-    Normalize product feature descriptions.
-    """
-
-    feature = str(feature or "").strip().lower()
-    feature = re.sub(r"\s+", " ", feature)
-    return feature
 
 # ============================================================
 # 6.1 PRODUCT FEATURE CANONICALIZATION
@@ -212,6 +228,7 @@ Return the complete list of distinct canonical technical features. Prioritize me
             seen.add(normalized)
 
     return features
+
 
 # ============================================================
 # 6.4 MAP PATENT FEATURES TO CANONICAL PRODUCT FEATURES
@@ -380,7 +397,7 @@ def _collect_raw_features(patent_results):
 # 6.6 BUILD FEATURE MAP
 # ============================================================
 
-def build_feature_map( patent_results, product_description, canonical_features=None):
+def build_feature_map(patent_results, product_description, canonical_features=None):
     """
     Returns:
 
@@ -658,7 +675,7 @@ def calculate_patent_analytics(
             feature_data[canonical_feature][rating].add(
                 publication_number
             )
-            
+
             # ------------------------------------------------
             # RETAIN ORIGINAL FEATURE DESCRIPTIONS
             # ------------------------------------------------
@@ -728,10 +745,6 @@ def calculate_patent_analytics(
 
         total_feature_patents = len(all_feature_patents)
 
-        # ----------------------------------------------------
-        # IMPORTANT FILTER
-        # ----------------------------------------------------
-
         # Include only features associated with at least
         # one unique patent.
         if total_feature_patents == 0:
@@ -782,7 +795,7 @@ def calculate_patent_analytics(
 
             "high_relevance_count": high_relevance_count,
 
-            "highest_rating": highest_rating, 
+            "highest_rating": highest_rating,
 
             "h_share": round(
                 h_share,
@@ -863,7 +876,8 @@ def calculate_patent_analytics(
             2
         ),
 
-        # All extracted features, including those with no patents. Useful for auditing and internal checks.
+        # All extracted features, including those with no patents.
+        # Useful for auditing and internal checks.
         "canonical_features": canonical_features,
         "feature_analytics": feature_analytics,
         "patent_records": list(unique_patents.values())
@@ -879,9 +893,7 @@ def generate_ai_recommendations(
     patent_results,
     product_description
 ):
-    """
-    Generate consolidated portfolio-level AI recommendations.
-    """
+    """Generate AI recommendations matching the current seven-section structure."""
 
     analytics = calculate_patent_analytics(
         patent_results,
@@ -889,412 +901,181 @@ def generate_ai_recommendations(
     )
 
     if analytics["total_patents"] == 0:
-
         raise ValueError(
             "No valid completed patent analysis results were provided."
         )
 
-    # --------------------------------------------------------
-    # PREPARE FEATURE SUMMARY
-    # --------------------------------------------------------
-
     feature_summary = []
-
     for feature in analytics["feature_analytics"]:
-
         feature_summary.append({
-
             "product_feature": feature["product_feature"],
-
             "H_patents": feature["H"],
-
             "Mplus_patents": feature["M+"],
-
             "L_patents": feature["L"],
-
             "NR_patents": feature["NR"],
-
             "total_associated_patents": feature["total_patents"],
-
-            "supporting_publication_numbers":
-                feature["supporting_publication_numbers"]
-
+            "supporting_publication_numbers": feature["supporting_publication_numbers"]
         })
 
-    # --------------------------------------------------------
-    # PREPARE PATENT SUMMARY
-    # --------------------------------------------------------
-
     patent_summary = []
-
     for patent in analytics["patent_records"]:
-
         publication_number = patent["publication_number"]
-
         comparison_evidence = {}
 
         for feature in analytics["feature_analytics"]:
-
-            patent_details = feature["patent_details"].get(
-                publication_number
-            )
-
+            patent_details = feature["patent_details"].get(publication_number)
             if patent_details:
-
-                comparison_evidence[feature["product_feature"]] = (
-                    patent_details["product_features"]
-                )
+                comparison_evidence[feature["product_feature"]] = patent_details["product_features"]
 
         patent_summary.append({
-
             "publication_number": patent["publication_number"],
-
             "title": patent["title"],
-
             "rating": patent["relevance"],
-
             "confidence": patent["confidence"],
-
             "rationale": patent["rationale"],
-
+            "reasoning": patent.get("reasoning", ""),
             "comparison_evidence": comparison_evidence
-
         })
 
-    # --------------------------------------------------------
-    # AI PROMPT
-    # --------------------------------------------------------
-
     recommendation_prompt = f"""
-You are a senior patent portfolio analyst conducting
-a technical FTO screening assessment.
+You are a senior patent portfolio analyst preparing technical and strategic
+recommendations for RelevanceIQ. Use only the supplied product description,
+final human-reviewed patent assessments, claim-related comparison evidence,
+and portfolio analytics.
 
-Analyse the complete patent dataset against the provided
-product description.
-
-============================================================
 PRODUCT DESCRIPTION
-============================================================
 {product_description}
-============================================================
-OVERALL PATENT STATISTICS
-============================================================
 
-Total unique publications:
-{analytics["total_patents"]}
+PORTFOLIO STATISTICS
+Total unique publications: {analytics['total_patents']}
+Rating counts: {json.dumps(analytics['rating_counts'], indent=2)}
+Rating percentages: {json.dumps(analytics['rating_percentages'], indent=2)}
+H + M+ publications: {analytics['high_priority_patents']}
+H + M+ portfolio percentage: {analytics['high_priority_percentage']}%
 
-Rating distribution:
-{json.dumps(analytics["rating_counts"], indent=2)}
-
-Rating percentages:
-{json.dumps(analytics["rating_percentages"], indent=2)}
-
-Total H + M+ publications:
-{analytics["high_priority_patents"]}
-
-H + M+ portfolio percentage:
-{analytics["high_priority_percentage"]}%
-
-============================================================
-PRODUCT FEATURE-WISE PATENT CONCENTRATION
-============================================================
-
+FEATURE-WISE PATENT LANDSCAPE
 {json.dumps(feature_summary, indent=2)}
 
-============================================================
-INDIVIDUAL PATENT RESULTS
-============================================================
-
+FINAL HUMAN-REVIEWED PATENT RESULTS AND EVIDENCE
 {json.dumps(patent_summary, indent=2)}
 
-============================================================
-ANALYSIS INSTRUCTIONS
-============================================================
+REQUIRED OUTPUT STRUCTURE
+Generate content for exactly these seven subsections. Do not create separate
+sections for additional investigation, lower-priority portfolio review areas,
+or generic AI recommendations.
 
-1. Analyse the complete patent portfolio against the
-   supplied product description.
+1. PRODUCT DESCRIPTION & EXECUTIVE SUMMARY
+- executive_summary: 3-5 concise sentences summarizing the portfolio, key
+  observations, and most important next actions.
+- Do not repeat the product description; it is displayed separately.
 
-2. Identify meaningful patterns among H-rated and M+-rated patents.
+2. FEATURE-WISE PATENT LANDSCAPE
+- This section is calculated from the supplied analytics and rendered as a
+  table/chart by the application. Do not reproduce the feature table in the
+  generated narrative or create a second list of features.
 
-3. Examine L and NR findings without automatically
-   treating them as technically irrelevant.
+3. CRITICAL FEATURES & PRIORITIES
+- critical_features: identify product features requiring attention.
+- Each item must include product_feature, priority (Highest/High/Moderate/Lower),
+  analysis, supporting_publication_numbers, technical_importance_score, and
+  evidence_strength_score.
+- technical_importance_score and evidence_strength_score must be integers
+  from 1 to 5 when the supplied evidence supports scoring; use 0 when there
+  is insufficient information to assign a defensible score.
+- technical_importance_score represents the importance of the feature to
+  the product functionality based on the product description.
+- evidence_strength_score represents the strength of the available claim-level
+  correspondence and supporting evidence, not the number of patents.
+- Prioritize based on technical importance, actual claim correspondence,
+  evidence strength, and assessment confidence; never use patent counts alone.
+- Do not assign a priority merely because a feature has many associated patents.
+- Use only actual product feature names from the supplied feature summary.
+- Do not duplicate the same feature in multiple entries.
 
-4. Examine recurring technical combinations, functional
-   relationships, structural arrangements, processes,
-   and claim limitations.
+4. DESIGN ALTERNATIVES
+- design_alternatives: identify technically plausible alternatives only where
+  an actual patent claim limitation provides a reason to explore them.
+- Each item must include existing_approach, patent_limitations,
+  alternative_approach, technical_rationale, and supporting_publication_numbers.
+- Distinguish proposed engineering directions from confirmed design-arounds.
+- Do not claim that an alternative avoids infringement or guarantees FTO.
+- Do not invent product implementation details that are not supplied. If the
+  actual implementation is unknown, state that it requires confirmation.
 
-5. Consider actual claim correspondence, confidence, and
-   rationale.
+5. PORTFOLIO INSIGHTS
+- portfolio_insights: provide 3-5 distinct portfolio-level observations where
+  supported by the data.
+- Each item must include title, observation, technical_significance, and
+  supporting_publication_numbers.
+- Focus on recurring technical approaches, portfolio concentration, and
+  meaningful patterns across patents.
+- Do not repeat feature priority analysis or simply restate patent counts.
+- Do not infer competitor market share, patent ownership trends, or emerging
+  technologies unless the supplied data supports them.
 
-6. Identify areas requiring detailed patent claim review.
+6. STRATEGIC ACTION PLAN
+- strategic_actions: provide practical actions based on the preceding findings.
+- Each item must include action, priority (High/Medium/Low), timeline
+  (Immediate/Short-term/Medium-term), rationale, associated_features,
+  supporting_publication_numbers, expected_outcome, and suggested_team.
+- Priority and timeline are separate: priority describes importance; timeline
+  describes when the activity should be considered.
+- Suggested teams may include Patent/Legal, Engineering/R&D, Product, or
+  Business Strategy. Do not invent named individuals or dates.
+- Consolidate duplicate actions addressing the same underlying issue.
 
-7. Distinguish patent concentration from infringement risk.
+7. FINAL DECISION & GOVERNANCE
+- final_assessment: summarize the overall screening position, the main
+  considerations, and the next decision steps. Do not provide legal clearance.
+- unresolved_uncertainties: list material technical, claim, jurisdiction,
+  ownership, or legal-status information that is not established by the inputs.
+- Do not invent a final approval, sign-off, legal status, or commercialization
+  decision. The report will provide blank governance fields for human review.
 
-8. Identify technical investigation directions only
-   where supported by the actual patent findings.
+CROSS-SECTION RULES
+- Use unique publication numbers and ensure each cited publication supports
+  the associated observation or recommendation.
+- H and M+ are screening indicators, not findings of infringement.
+- L and NR must not automatically be described as legally irrelevant.
+- Feature-level counts can overlap because one patent may map to multiple
+  product features. Overall portfolio counts are based on unique publications.
+- Do not combine limitations from separate claims or separate patents into
+  an artificial claim.
+- Separate established evidence, uncertainty, and proposed actions.
+- If a category has insufficient evidence, return an empty list rather than
+  fabricating content.
+- Keep the output concise, specific, non-repetitive, and evidence-based.
 
-9. Use actual publication numbers when identifying
-    supporting patents.
-
-10. Never count duplicate publication numbers twice.
-
-11. Feature-level patent counts may overlap because one
-    patent may correspond to multiple features.
-
-============================================================
-PORTFOLIO-LEVEL CONSOLIDATION
-============================================================
-
-Recommendations must be based on DISTINCT technical or
-claim-related findings, not on the total number of patents.
-
-1. Identify distinct technical and claim-related findings
-   across the complete dataset.
-
-2. Group semantically similar findings into broader
-   portfolio-level review areas. Treat different descriptions of the same underlying
-   technical functionality as one finding where justified.
-
-3. Multiple patents discussing the same technical area
-   should generally strengthen the evidence for that area,
-   rather than automatically generating additional
-   recommendations.
-
-4. Do not generate one recommendation per patent.
-
-5. Do not generate one recommendation per product feature.
-
-6. Do not split one underlying technical concern into
-   multiple recommendations merely because it appears
-   in different patents.
-
-7. Generate a separate recommendation only when there is
-   a genuinely distinct technical issue, claim limitation,
-   functional relationship, implementation concern, or
-   investigation requirement.
-
-# ============================================================
-# AVOID REPETITIVE PRODUCT FEATURES
-# ============================================================
-
-# The report already contains a separate section titled
-# "Product Feature-Wise Patent Concentration".
-
-# Therefore:
-
-# 1. Do not reproduce individual product feature names as
-#    recommendation headings.
-
-# 2. Do not repeat the feature concentration table.
-
-# 3. Do not create another list of product features with
-#    slightly modified wording.
-
-# 4. Focus on broader portfolio-level review areas, recurring
-#    claim limitations, technical combinations, overlapping
-#    patent concerns, and strategic findings.
-
-# 5. Each recommendation must add analytical value beyond
-#    the feature concentration section.
-
-# 6. Do not manufacture relationships between unrelated
-#    technologies or patent findings.
-
-# The existing schema field "product_feature" must be used
-# for a concise portfolio review area or strategic concern.
-# It must NOT simply repeat an individual product feature.
-
-============================================================
-RECOMMENDATION PRIORITY
-============================================================
-
-Highest:
-Strong H-rated evidence with meaningful claim correspondence
-and substantial patent assessment concerns.
-
-High:
-Meaningful H and M+ evidence, or substantial claim-related
-concerns requiring further examination.
-
-Moderate:
-Limited H/M+ evidence, or material technical and
-claim-related uncertainty requiring further examination.
-
-Lower:
-Predominantly L or NR findings with limited evidence
-of meaningful claim correspondence.
-
-Priority must not be determined using patent counts alone.
-
-Consider:
-
-- Strength of claim correspondence.
-- Nature of the claimed technical limitations.
-- Confidence of the underlying patent assessment.
-- Recurrence of a genuinely similar technical concern.
-- Breadth and significance of the identified issue.
-
-============================================================
-OUTPUT REQUIREMENTS
-============================================================
-
-1. EXECUTIVE SUMMARY
-
-Provide approximately 3-5 concise sentences summarizing
-the overall portfolio landscape, important findings,
-and investigation priorities.
-
-2. HIGHEST-PRIORITY AREAS
-
-Identify broader portfolio review areas requiring
-significant attention.
-
-Each entry must contain:
-
-- product_feature
-- priority
-- analysis
-- recommendation
-- supporting_publication_numbers
-
-Do not repeat individual product feature names.
-
-3. LOWER-PRIORITY AREAS
-
-Identify comparatively lower-priority portfolio review
-areas and explain the evidence supporting the priority.
-
-Do not assume L or NR means no technical relationship.
-
-4. ACTIONABLE RECOMMENDATIONS
-
-Provide practical recommendations for:
-
-- Detailed claim review.
-- Technical verification.
-- Patent-family investigation.
-- Implementation analysis.
-- Portfolio monitoring.
-
-Only include recommendations relevant to the supplied data.
-Consolidate actions addressing the same underlying concern.
-
-5. POTENTIAL DESIGN ALTERNATIVES
-
-Identify technical directions worth investigating where
-actual patent claim limitations provide a basis.
-
-Do not invent unsupported alternatives.
-Do not describe any alternative as a confirmed workaround.
-
-6. ADDITIONAL AREAS TO BE VERIFIED MANUALLY
-
-Identify missing technical information, implementation
-details, claim limitations, patent status, or other relevant
-matters requiring further examination.
-
-7. CONCLUSION
-
-Provide a concise overall portfolio assessment and
-recommended next steps.
-
-============================================================
 IMPORTANT LIMITATIONS
-============================================================
+This is a technical portfolio screening assessment. Do not state that the
+product infringes, is free from infringement, or is safe to commercialize.
+A complete FTO assessment requires claim interpretation, jurisdiction-specific
+analysis, patent-status verification, review of the actual product
+implementation, and appropriate legal review.
 
-This is a technical portfolio screening assessment.
-
-Do not state that:
-
-- The product infringes.
-- The product is free from infringement.
-- A design alternative guarantees avoidance.
-- The supplied portfolio represents all existing patents.
-
-A complete FTO assessment requires additional claim
-interpretation, jurisdiction-specific analysis, patent
-status verification, and legal review.
-
-============================================================
-FINAL CONSISTENCY CHECK
-============================================================
-
-Before returning the output, verify:
-
-1. Recommendations represent distinct portfolio concerns.
-2. Similar findings across multiple patents are consolidated.
-3. No recommendation exists solely because another patent
-   was added to the dataset.
-4. Supporting publication numbers actually support the
-   corresponding recommendation.
-5. Recommendation priority is evidence-based.
-6. Individual product features have not been repeated as
-   recommendation headings.
-7. No unsupported technical conclusions are introduced.
-8. The output is consistent with the supplied Pydantic schema.
-
-============================================================
-OUTPUT FORMAT
-============================================================
-
-Return valid JSON only.
-
-Keep the analysis concise, specific, and evidence-based.
-
-Follow the Pydantic schema exactly.
-
-If insufficient evidence exists for an output category,
-return an empty list rather than inventing content.
-
+Return valid JSON only and follow this schema exactly:
 {ai_recommendations_parser.get_format_instructions()}
 """
 
-    # --------------------------------------------------------
-    # CALL LLM
-    # --------------------------------------------------------
-
     start = time.time()
+    response = llm.invoke([
+        SystemMessage(content=(
+            "You are an experienced patent portfolio analyst. Produce concise, "
+            "evidence-based recommendations in the requested schema. Avoid "
+            "repetition between sections and never invent patent evidence, "
+            "product implementation details, legal status, or FTO conclusions."
+        )),
+        HumanMessage(content=recommendation_prompt)
+    ])
 
-    response = llm.invoke(
-        [
-            SystemMessage(
-                content=(
-                    "You are an experienced patent portfolio "
-                    "analyst. Provide concise, evidence-based "
-                    "technical recommendations. Consolidate "
-                    "semantically similar findings across patents. "
-                    "Do not generate recommendations based merely "
-                    "on the number of patents or repeated product "
-                    "features. Identify only genuinely distinct "
-                    "portfolio-level concerns."
-                )
-            ),
-            HumanMessage(content=recommendation_prompt)
-        ]
-    )
-
-    print(
-        "AI recommendation duration:",
-        time.time() - start
-    )
-
-    # --------------------------------------------------------
-    # PARSE RESPONSE
-    # --------------------------------------------------------
+    print("AI recommendation duration:", time.time() - start)
 
     try:
-
-        recommendations = ai_recommendations_parser.parse(
-            response.content
-        )
-
+        recommendations = ai_recommendations_parser.parse(response.content)
     except Exception as e:
-
-        print("=" * 80)
         print("AI RECOMMENDATION PARSING ERROR")
         print(e)
         print(response.content)
-
         raise
 
     return analytics, recommendations
@@ -1466,103 +1247,44 @@ def create_feature_concentration_figure(analytics):
 
 
 def _create_recommendation_charts(analytics):
-    """
-    Generate:
-
-    1. Patent relevance distribution.
-    2. Product feature-wise patent concentration.
-
-    Returns a dictionary containing BytesIO chart images.
-    """
-
+    """Generate the patent relevance donut and feature-wise stacked bar chart
+    as PNG buffers (used by the Word report)."""
     chart_images = {}
-
-    # --------------------------------------------------------
-    # CHART 1: PATENT RELEVANCE DISTRIBUTION
-    # --------------------------------------------------------
-
     counts = analytics["rating_counts"]
 
-    fig, ax = plt.subplots(
-        figsize=(7, 3.5)
-    )
+    fig, ax = plt.subplots(figsize=(6.5, 4.2))
+    ratings = ["H", "M+", "L", "NR"]
+    values = [counts.get(rating, 0) for rating in ratings]
 
-    ratings = list(counts.keys())
-    values = list(counts.values())
-
-    bars = ax.bar(
-        ratings,
-        values
-    )
-
-    ax.set_title(
-        "Patent Relevance Distribution"
-    )
-
-    ax.set_xlabel(
-        "Relevance Rating"
-    )
-
-    ax.set_ylabel(
-        "Number of Publications"
-    )
-
-    max_value = max(values, default=0)
-
-    ax.set_ylim(
-        0,
-        max_value * 1.15 + 1
-    )
-
-    for bar, value in zip(bars, values):
-
-        ax.text(
-            bar.get_x() + bar.get_width() / 2,
-            bar.get_height(),
-            str(value),
-            ha="center",
-            va="bottom"
+    if sum(values) > 0:
+        wedges, _, _ = ax.pie(
+            values,
+            labels=ratings,
+            autopct="%1.1f%%",
+            startangle=90,
+            pctdistance=0.78,
+            wedgeprops={"width": 0.38, "edgecolor": "white"}
         )
+        ax.set_title("Patent Relevance Distribution", fontweight="bold")
+        ax.legend(wedges, ratings, title="Relevance", loc="center left", bbox_to_anchor=(1, 0.5))
+    else:
+        ax.text(0.5, 0.5, "No patent data", ha="center", va="center")
+        ax.axis("off")
 
     fig.tight_layout()
-
     image_buffer = BytesIO()
-
-    fig.savefig(
-        image_buffer,
-        format="png",
-        dpi=180
-    )
-
+    fig.savefig(image_buffer, format="png", dpi=180, bbox_inches="tight")
     image_buffer.seek(0)
-
     chart_images["rating"] = image_buffer
-
     plt.close(fig)
 
-    # --------------------------------------------------------
-    # CHART 2: FEATURE-WISE PATENT CONCENTRATION
-    # --------------------------------------------------------
-
-    fig = create_feature_concentration_figure(
-        analytics
-    )
-
-    if fig is not None:
-
+    feature_fig = create_feature_concentration_figure(analytics)
+    if feature_fig is not None:
         image_buffer = BytesIO()
-
-        fig.savefig(
-            image_buffer,
-            format="png",
-            dpi=180
-        )
-
+        feature_fig.savefig(image_buffer, format="png", dpi=180, bbox_inches="tight")
         image_buffer.seek(0)
-
         chart_images["features"] = image_buffer
-
-        plt.close(fig)
+        plt.close(feature_fig)
 
     return chart_images
 
@@ -1577,448 +1299,1219 @@ def generate_ai_recommendations_report(
     analytics=None,
     recommendations=None
 ):
-    """
-    Generate a downloadable Word document containing:
-
-    1. Product overview.
-    2. Executive summary.
-    3. Patent relevance distribution.
-    4. Patent analytics graphs.
-    5. Product feature-wise patent concentration.
-    6. Highest-priority portfolio review areas.
-    7. Lower-priority portfolio review areas.
-    8. AI-generated recommendations.
-    9. Potential design alternatives.
-    10. Additional investigation areas.
-    11. Conclusion.
-    12. Methodology and limitations.
-    """
-
-    # --------------------------------------------------------
-    # GENERATE RECOMMENDATIONS IF NOT PROVIDED
-    # --------------------------------------------------------
+    """Generate a DOCX report using the current seven-subsection structure."""
 
     if analytics is None or recommendations is None:
-
         analytics, recommendations = generate_ai_recommendations(
             patent_results,
             product_description
         )
 
     document = Document()
-
-    # --------------------------------------------------------
-    # DOCUMENT STYLING
-    # --------------------------------------------------------
-
     section = document.sections[0]
-
     section.top_margin = Inches(0.65)
     section.bottom_margin = Inches(0.65)
     section.left_margin = Inches(0.7)
     section.right_margin = Inches(0.7)
 
     styles = document.styles
-
     styles["Normal"].font.name = "Arial"
     styles["Normal"].font.size = Pt(9)
-
     styles["Title"].font.name = "Arial"
     styles["Title"].font.size = Pt(24)
     styles["Title"].font.bold = True
     styles["Title"].font.color.rgb = RGBColor(7, 20, 38)
-
     styles["Heading 1"].font.color.rgb = RGBColor(7, 20, 38)
+    styles["Heading 2"].font.color.rgb = RGBColor(16, 45, 75)
 
-    # --------------------------------------------------------
-    # TITLE
-    # --------------------------------------------------------
+    def add_bullets(items, empty_message="No evidence-supported items were identified."):
+        if items:
+            for item in items:
+                document.add_paragraph(str(item), style="List Bullet")
+        else:
+            document.add_paragraph(empty_message)
 
-    title = document.add_heading(
-        "RelevanceIQ",
-        level=0
-    )
+    def add_publications(publications):
+        pubs = sorted(set(publications or []))
+        document.add_paragraph(
+            "Supporting publications: " + (", ".join(pubs) if pubs else "Not specified")
+        )
 
+    # Cover/title
+    title = document.add_heading("RelevanceIQ", level=0)
     title.alignment = WD_ALIGN_PARAGRAPH.CENTER
-
-    subtitle = document.add_paragraph(
-        "AI Generated Recommendations"
-    )
-
+    subtitle = document.add_paragraph("AI Recommendations")
     subtitle.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    subtitle.runs[0].bold = True
+    if subtitle.runs:
+        subtitle.runs[0].bold = True
 
-    # --------------------------------------------------------
-    # PRODUCT OVERVIEW
-    # --------------------------------------------------------
+    # 1. Overview
+    document.add_heading("1. OVERVIEW", level=1)
+    document.add_heading("1.1 Product Description & Executive Summary", level=2)
+    document.add_heading("Product Description", level=3)
+    document.add_paragraph(product_description or "No product description was provided.")
 
-    document.add_heading(
-        "Product Overview",
-        level=1
-    )
-
-    document.add_paragraph(
-        product_description
-    )
-
-    document.add_paragraph(
-        "Technical screening report based on the supplied "
-        "product description and patent analysis results."
-    )
-
-    # --------------------------------------------------------
-    # 1. EXECUTIVE SUMMARY
-    # --------------------------------------------------------
-
-    document.add_heading(
-        "1. Executive Summary",
-        level=1
-    )
-
-    document.add_paragraph(
-        recommendations.executive_summary
-    )
-
-    # --------------------------------------------------------
-    # 2. PATENT RELEVANCE DISTRIBUTION
-    # --------------------------------------------------------
-
-    document.add_heading(
-        "2. Patent Relevance Distribution",
-        level=1
-    )
-
+    document.add_heading("Portfolio Overview", level=3)
     _add_dataframe_style_table(
         document,
+        ["Metric", "Count", "Portfolio Percentage"],
         [
-            "Rating",
-            "Patent Count",
-            "Portfolio Percentage"
-        ],
-        [
-            [
-                rating,
-                analytics["rating_counts"][rating],
-                f'{analytics["rating_percentages"][rating]}%'
-            ]
+            [rating, analytics["rating_counts"].get(rating, 0),
+             f'{analytics["rating_percentages"].get(rating, 0)}%']
             for rating in ["H", "M+", "L", "NR"]
-        ]
+        ] + [["Total", analytics["total_patents"], "100.0%"]]
     )
-
     document.add_paragraph(
-        f'Total unique publications analysed: '
-        f'{analytics["total_patents"]}'
-    )
-
-    document.add_paragraph(
-        f'H + M+ publications: '
-        f'{analytics["high_priority_patents"]} '
+        f'H + M+ patents: {analytics["high_priority_patents"]} '
         f'({analytics["high_priority_percentage"]}%)'
     )
-
-    # --------------------------------------------------------
-    # 3. PATENT ANALYTICS GRAPHS
-    # --------------------------------------------------------
-
-    document.add_heading(
-        "3. Patent Analytics",
-        level=1
-    )
-
-    charts = _create_recommendation_charts(
-        analytics
-    )
-
+    document.add_heading("Executive Summary", level=3)
+    document.add_paragraph(recommendations.executive_summary)
+    charts = _create_recommendation_charts(analytics)
     if "rating" in charts:
+        document.add_picture(charts["rating"], width=Inches(5.7))
 
-        document.add_picture(
-            charts["rating"],
-            width=Inches(5.8)
-        )
-
-    if "features" in charts:
-
-        document.add_picture(
-            charts["features"],
-            width=Inches(6.5)
-        )
-
-    # --------------------------------------------------------
-    # 4. PRODUCT FEATURE-WISE PATENT CONCENTRATION
-    # --------------------------------------------------------
-
-    document.add_heading(
-        "4. Product Feature-Wise Patent Concentration",
-        level=1
-    )
-
+    # 2. Technical Analysis
+    document.add_heading("2. TECHNICAL ANALYSIS", level=1)
+    document.add_heading("2.1 Feature-wise Patent Landscape", level=2)
     document.add_paragraph(
-        "The product description is decomposed into distinct "
-        "canonical technical features. Only features associated "
-        "with at least one qualifying patent comparison are "
-        "included in this analysis. Differently worded patent "
-        "feature descriptions that refer to the same canonical "
-        "product feature are consolidated. Counts represent "
-        "unique publication numbers within each feature. A "
-        "publication may be associated with multiple features; "
-        "therefore, feature-level counts may overlap."
+        "The following distribution is based on unique publication numbers within "
+        "each product feature. A patent may be associated with more than one feature; "
+        "therefore, feature-level counts may overlap and should not be summed to "
+        "derive the total portfolio size."
     )
 
     feature_rows = []
-
     for feature in analytics["feature_analytics"]:
-
         feature_rows.append([
-            feature["product_feature"],
-            feature["H"],
-            feature["M+"],
-            feature["L"],
-            feature["NR"],
-            feature["total_patents"]
+            feature["display_feature"], feature["H"], feature["M+"],
+            feature["L"], feature["NR"], feature["total_patents"]
         ])
-
     if feature_rows:
-
         _add_dataframe_style_table(
             document,
-            [
-                "Product Feature",
-                "H",
-                "M+",
-                "L",
-                "NR",
-                "Unique Publications"
-            ],
+            ["Product Feature", "H", "M+", "L", "NR", "Total Associated Patents"],
             feature_rows
         )
-
     else:
+        document.add_paragraph("No qualifying product-feature associations were identified.")
 
-        document.add_paragraph(
-            "No product features were identified in at least "
-            "one qualifying patent comparison."
-        )
+    if "features" in charts:
+        document.add_picture(charts["features"], width=Inches(6.5))
 
-    # --------------------------------------------------------
-    # 5. HIGHEST-PRIORITY PORTFOLIO REVIEW AREAS
-    # --------------------------------------------------------
-
-    document.add_heading(
-        "5. Highest-Priority Portfolio Review Areas",
-        level=1
-    )
-
-    if recommendations.highest_priority_features:
-
-        for item in recommendations.highest_priority_features:
-
-            document.add_heading(
-                item.product_feature,
-                level=2
-            )
-
-            document.add_paragraph(
-                f"Priority: {item.priority}"
-            )
-
-            document.add_paragraph(
-                f"Analysis: {item.analysis}"
-            )
-
-            document.add_paragraph(
-                f"Recommendation: {item.recommendation}"
-            )
-
-            document.add_paragraph(
-                "Supporting publications: "
-                + ", ".join(
-                    item.supporting_publication_numbers
-                )
-            )
-
+    document.add_heading("2.2 Critical Features & Priorities", level=2)
+    if recommendations.critical_features:
+        for item in recommendations.critical_features:
+            document.add_heading(item.product_feature, level=3)
+            document.add_paragraph(f"Priority: {item.priority}")
+            document.add_paragraph(f"Justification: {item.analysis}")
+            add_publications(item.supporting_publication_numbers)
     else:
+        document.add_paragraph("No critical product features were identified from the available evidence.")
 
-        document.add_paragraph(
-            "No significant highest-priority portfolio review "
-            "areas were identified."
-        )
-
-    # --------------------------------------------------------
-    # 6. LOWER-PRIORITY PORTFOLIO REVIEW AREAS
-    # --------------------------------------------------------
-
-    document.add_heading(
-        "6. Lower-Priority Portfolio Review Areas",
-        level=1
-    )
-
-    if recommendations.lower_priority_features:
-
-        for item in recommendations.lower_priority_features:
-
-            document.add_heading(
-                item.product_feature,
-                level=2
-            )
-
-            document.add_paragraph(
-                f"Priority: {item.priority}"
-            )
-
-            document.add_paragraph(
-                f"Analysis: {item.analysis}"
-            )
-
-            document.add_paragraph(
-                f"Recommendation: {item.recommendation}"
-            )
-
-            document.add_paragraph(
-                "Supporting publications: "
-                + ", ".join(
-                    item.supporting_publication_numbers
-                )
-            )
-
-    else:
-
-        document.add_paragraph(
-            "No specific lower-priority portfolio review "
-            "areas were identified."
-        )
-
-    # --------------------------------------------------------
-    # 7. AI GENERATED RECOMMENDATIONS
-    # --------------------------------------------------------
-
-    document.add_heading(
-        "7. AI Generated Recommendations",
-        level=1
-    )
-
-    if recommendations.recommendations:
-
-        for recommendation in recommendations.recommendations:
-
-            document.add_paragraph(
-                recommendation,
-                style="List Bullet"
-            )
-
-    else:
-
-        document.add_paragraph(
-            "No additional recommendations were generated."
-        )
-
-    # --------------------------------------------------------
-    # 8. POTENTIAL DESIGN ALTERNATIVES
-    # --------------------------------------------------------
-
-    document.add_heading(
-        "8. Potential Design Alternatives",
-        level=1
-    )
-
+    # 3. Strategic Insights
+    document.add_heading("3. STRATEGIC INSIGHTS", level=1)
+    document.add_heading("3.1 Design Alternatives", level=2)
     document.add_paragraph(
-        "The following are areas for technical investigation. "
-        "They are not confirmed design-arounds or guarantees "
-        "of avoiding patent claims."
+        "The alternatives below are potential engineering directions for evaluation. "
+        "They are not confirmed design-arounds and do not establish non-infringement."
     )
-
-    if recommendations.potential_design_alternatives:
-
-        for alternative in recommendations.potential_design_alternatives:
-
-            document.add_paragraph(
-                alternative,
-                style="List Bullet"
-            )
-
+    if recommendations.design_alternatives:
+        for index, item in enumerate(recommendations.design_alternatives, start=1):
+            document.add_heading(f"Potential Alternative {index}", level=3)
+            document.add_paragraph(f"Existing approach: {item.existing_approach}")
+            document.add_paragraph(f"Patent-related limitations: {item.patent_limitations}")
+            document.add_paragraph(f"Proposed alternative: {item.alternative_approach}")
+            document.add_paragraph(f"Technical rationale: {item.technical_rationale}")
+            add_publications(item.supporting_publication_numbers)
     else:
+        document.add_paragraph("No evidence-supported design alternatives were identified.")
 
-        document.add_paragraph(
-            "No potential design alternatives were identified."
-        )
-
-    # --------------------------------------------------------
-    # 9. ADDITIONAL AREAS TO BE VERIFIED MANUALLY
-    # --------------------------------------------------------
-
-    document.add_heading(
-        "9. Additional Areas to be Verified Manually",
-        level=1
-    )
-
-    if recommendations.additional_investigation_areas:
-
-        for investigation in recommendations.additional_investigation_areas:
-
-            document.add_paragraph(
-                investigation,
-                style="List Bullet"
-            )
-
+    document.add_heading("3.2 Portfolio Insights", level=2)
+    if recommendations.portfolio_insights:
+        for item in recommendations.portfolio_insights:
+            document.add_heading(item.title, level=3)
+            document.add_paragraph(f"Observation: {item.observation}")
+            document.add_paragraph(f"Technical significance: {item.technical_significance}")
+            add_publications(item.supporting_publication_numbers)
     else:
+        document.add_paragraph("No distinct portfolio-level insights were identified.")
 
-        document.add_paragraph(
-            "No additional investigation areas to be verified "
-            "manually were identified."
+    # 4. Decision & Reporting
+    document.add_heading("4. DECISION & REPORTING", level=1)
+    document.add_heading("4.1 Strategic Action Plan", level=2)
+    if recommendations.strategic_actions:
+        action_rows = []
+        for item in recommendations.strategic_actions:
+            action_rows.append([
+                item.action,
+                item.priority,
+                item.timeline,
+                item.suggested_team,
+                item.expected_outcome
+            ])
+        _add_dataframe_style_table(
+            document,
+            ["Recommended Action", "Priority", "Timeline", "Suggested Team", "Expected Outcome"],
+            action_rows
         )
+        for index, item in enumerate(recommendations.strategic_actions, start=1):
+            document.add_heading(f"Action {index}: {item.action}", level=3)
+            document.add_paragraph(f"Rationale: {item.rationale}")
+            document.add_paragraph(
+                "Associated features: " + (", ".join(item.associated_features) or "Not specified")
+            )
+            add_publications(item.supporting_publication_numbers)
+    else:
+        document.add_paragraph("No specific strategic actions were generated from the available evidence.")
 
-    # --------------------------------------------------------
-    # 10. CONCLUSION
-    # --------------------------------------------------------
+    document.add_heading("4.2 Final Decision & Governance", level=2)
+    document.add_heading("Overall Assessment", level=3)
+    document.add_paragraph(recommendations.final_assessment)
 
-    document.add_heading(
-        "10. Conclusion",
-        level=1
-    )
+    document.add_heading("Unresolved Uncertainties", level=3)
+    add_bullets(recommendations.unresolved_uncertainties)
 
+    document.add_heading("Governance Review & Sign-off", level=3)
     document.add_paragraph(
-        recommendations.conclusion
+        "The following fields are provided for human review and must be completed "
+        "by the relevant technical, patent/legal, and business stakeholders. "
+        "They are intentionally not populated by the AI."
+    )
+    governance_rows = [
+        ["Technical review", "Engineering / R&D", "Pending", "To be assigned"],
+        ["Patent and legal review", "Patent / Legal", "Pending", "To be assigned"],
+        ["Business review", "Product / Business Strategy", "Pending", "To be assigned"]
+    ]
+    _add_dataframe_style_table(
+        document,
+        ["Review Area", "Suggested Owner", "Approval Status", "Reviewer / Review Date"],
+        governance_rows
     )
 
-    # --------------------------------------------------------
-    # 11. METHODOLOGY AND LIMITATIONS
-    # --------------------------------------------------------
-
-    document.add_heading(
-        "11. Methodology and Limitations",
-        level=1
-    )
-
+    # Methodology and limitations retained as a report note, not a separate
+    # recommendation subsection.
+    document.add_heading("Methodology & Limitations", level=1)
     document.add_paragraph(
-        "This report consolidates the individual patent "
-        "relevance assessments produced by RelevanceIQ. "
-        "Portfolio-level patent counts are based on unique "
-        "publication numbers. Product feature-wise counts "
-        "include only canonical product features associated "
-        "with at least one qualifying patent comparison. "
-        "Feature-level counts may overlap because one patent "
-        "publication can correspond to multiple product "
-        "features. H and M+ classifications indicate screening "
-        "priority and technical correspondence, not confirmed "
-        "infringement. The analysis is limited to the supplied "
-        "product description, patent records, claims, and "
-        "portfolio coverage. A complete FTO assessment requires "
-        "additional claim interpretation, jurisdiction-specific "
-        "analysis, patent status verification, and legal review."
+        "This report consolidates final human-reviewed RelevanceIQ patent assessments. "
+        "Overall portfolio counts are based on unique publication numbers. Feature-level "
+        "counts may overlap because one patent can be associated with multiple product "
+        "features. H and M+ ratings are screening indicators of technical correspondence, "
+        "not findings of infringement. L and NR ratings do not independently establish "
+        "the absence of legal risk. The analysis is limited to the supplied product "
+        "description, patent records, claims, and portfolio coverage. A complete FTO "
+        "assessment requires claim interpretation, jurisdiction-specific analysis, "
+        "patent-status verification, review of the actual product implementation, "
+        "and appropriate legal review."
     )
-
-    # --------------------------------------------------------
-    # SAVE DOCUMENT TO MEMORY BUFFER
-    # --------------------------------------------------------
 
     output = BytesIO()
-
     document.save(output)
-
     output.seek(0)
+    print("AI Recommendations report generated successfully.")
+    return output
 
-    print(
-        "AI Generated Recommendations report "
-        "generated successfully."
+
+# ============================================================
+# 7. STREAMLIT AI RECOMMENDATIONS DASHBOARD
+# ============================================================
+
+def _recommendation_value(record, key, default=None):
+    """Read a field from a Pydantic model or dictionary."""
+    if isinstance(record, dict):
+        return record.get(key, default)
+    return getattr(record, key, default)
+
+
+def _recommendation_list(value):
+    """Return a safe list for optional recommendation fields."""
+    return value if isinstance(value, (list, tuple)) else []
+
+
+def _render_publication_list(publications):
+    publications = sorted({
+        str(item).strip()
+        for item in (publications or [])
+        if str(item).strip()
+    })
+    if publications:
+        st.caption("Supporting publications: " + ", ".join(publications))
+    else:
+        st.caption("Supporting publications: Not specified in the available evidence.")
+
+
+def _render_recommendation_card(title, body, priority=None, publications=None):
+    """Consistent card layout for evidence-backed recommendations."""
+    with st.container(border=True):
+        heading_cols = st.columns([4, 1]) if priority else [st.container()]
+        with heading_cols[0]:
+            st.markdown(f"**{title}**")
+        if priority:
+            with heading_cols[1]:
+                st.markdown(f"`{priority}`")
+        if body:
+            st.write(body)
+        _render_publication_list(publications)
+
+
+def _resolve_recommendation_inputs(patent_results=None, product_description=None):
+    """
+    Resolve inputs passed by app.py or stored in the existing Streamlit
+    session. Explicit arguments always take precedence.
+    """
+    if patent_results is None:
+        for key in (
+            "final_results",
+            "approved_results",
+            "portfolio_results",
+            "portfolio_results_by_index",
+            "results",
+        ):
+            candidate = st.session_state.get(key)
+            if isinstance(candidate, list) and candidate:
+                patent_results = candidate
+                break
+
+    if product_description is None:
+        for key in (
+            "product_description",
+            "patent_search_product_description",
+            "current_product_description",
+        ):
+            candidate = st.session_state.get(key)
+            if isinstance(candidate, str) and candidate.strip():
+                product_description = candidate
+                break
+
+    # Some RelevanceIQ workflows store the reviewed records by portfolio index.
+    if isinstance(patent_results, dict):
+        current_index = st.session_state.get("current_index", 0)
+        if current_index in patent_results:
+            patent_results = patent_results[current_index]
+        elif str(current_index) in patent_results:
+            patent_results = patent_results[str(current_index)]
+        else:
+            # Use the first non-empty result list only when no current index matches.
+            patent_results = next(
+                (
+                    value for value in patent_results.values()
+                    if isinstance(value, list) and value
+                ),
+                [],
+            )
+
+    return patent_results or [], product_description or ""
+
+
+def _render_executive_summary(
+    analytics,
+    recommendations,
+    product_description,
+):
+    st.title("Product Description & Executive Summary")
+    st.caption(
+        "Overview of the analyzed product, patent portfolio, and the most "
+        "important findings from the human-reviewed assessment."
     )
 
-    return output
+    with st.container(border=True):
+        st.subheader("Product Description")
+        st.write(product_description or "No product description is available.")
+
+    st.subheader("Portfolio Overview")
+    counts = analytics["rating_counts"]
+    percentages = analytics["rating_percentages"]
+
+    metric_cols = st.columns(5)
+    metric_cols[0].metric("Total Patents", analytics["total_patents"])
+    for column, rating in zip(metric_cols[1:], ["H", "M+", "L", "NR"]):
+        column.metric(
+            rating,
+            counts.get(rating, 0),
+            f"{percentages.get(rating, 0):.1f}%",
+        )
+
+    left, right = st.columns([1, 1.2])
+
+    with left:
+        st.subheader("Patent Relevance Distribution")
+        pairs = [
+            (rating, counts.get(rating, 0))
+            for rating in ["H", "M+", "L", "NR"]
+            if counts.get(rating, 0) > 0
+        ]
+        if pairs:
+            fig, ax = plt.subplots(figsize=(5, 4))
+            ax.pie(
+                [value for _, value in pairs],
+                labels=[rating for rating, _ in pairs],
+                autopct="%1.1f%%",
+                startangle=90,
+                pctdistance=0.78,
+                wedgeprops={"width": 0.38, "edgecolor": "white"},
+            )
+            fig.tight_layout()
+            st.pyplot(fig, use_container_width=True)
+            plt.close(fig)
+        else:
+            st.info("No patent data available.")
+
+    with right:
+        st.subheader("Key Executive Findings")
+        with st.container(border=True):
+            st.write(recommendations.executive_summary)
+
+    st.subheader("Top Recommended Actions")
+    actions = _recommendation_list(recommendations.strategic_actions)
+    if actions:
+        # Show the most important three to five actions, without reproducing
+        # the full action plan on the landing page.
+        priority_order = {"High": 0, "Medium": 1, "Low": 2}
+        top_actions = sorted(
+            actions,
+            key=lambda item: priority_order.get(
+                _recommendation_value(item, "priority", "Low"), 3
+            ),
+        )[:5]
+
+        for index, action in enumerate(top_actions, start=1):
+            _render_recommendation_card(
+                f"{index}. {_recommendation_value(action, 'action', 'Recommended action')}",
+                _recommendation_value(action, "rationale", ""),
+                _recommendation_value(action, "priority", None),
+                _recommendation_value(
+                    action, "supporting_publication_numbers", []
+                ),
+            )
+    else:
+        st.info("No evidence-supported actions were generated.")
+
+
+def _render_feature_landscape(analytics):
+    st.title("Feature-wise Patent Landscape")
+    st.caption(
+        "Patent distribution and technical associations across the product's "
+        "identified technical features."
+    )
+
+    features = analytics["feature_analytics"]
+    if not features:
+        st.info("No qualifying product-feature and patent associations were identified.")
+        return
+
+    st.subheader("Product Feature Identification")
+    st.dataframe(
+        [
+            {
+                "Product Feature": item["product_feature"],
+                "H": item["H"],
+                "M+": item["M+"],
+                "L": item["L"],
+                "NR": item["NR"],
+                "Total Associated Patents": item["total_patents"],
+            }
+            for item in features
+        ],
+        use_container_width=True,
+        hide_index=True,
+    )
+
+    st.subheader("Feature-wise Patent Distribution")
+    figure = create_feature_concentration_figure(analytics)
+    if figure is not None:
+        st.pyplot(figure, use_container_width=True)
+        plt.close(figure)
+
+    st.subheader("Feature-wise Comparison")
+    names = [
+        textwrap.fill(item["display_feature"], width=40)
+        for item in features
+    ]
+    totals = [item["total_patents"] for item in features]
+    comparison_fig, comparison_ax = plt.subplots(
+        figsize=(8, max(2.5, 0.5 * len(names) + 1))
+    )
+    comparison_ax.barh(names, totals, color="#2474B5")
+    comparison_ax.invert_yaxis()
+    comparison_ax.xaxis.set_major_locator(MaxNLocator(integer=True))
+    comparison_ax.set_xlabel("Total Associated Patents")
+    comparison_ax.grid(axis="x", linestyle="--", alpha=0.3)
+    comparison_ax.set_axisbelow(True)
+    comparison_fig.tight_layout()
+    st.pyplot(comparison_fig, use_container_width=True)
+    plt.close(comparison_fig)
+
+    selected_feature = st.selectbox(
+        "Select a product feature to inspect",
+        options=[item["product_feature"] for item in features],
+        key="ai_rec_selected_feature",
+    )
+    selected = next(
+        item for item in features
+        if item["product_feature"] == selected_feature
+    )
+
+    with st.container(border=True):
+        st.markdown(f"**{selected['product_feature']}**")
+        cols = st.columns(5)
+        for col, label in zip(cols, ["H", "M+", "L", "NR", "Total"]):
+            value = (
+                selected["total_patents"]
+                if label == "Total"
+                else selected[label]
+            )
+            col.metric(label, value)
+
+        st.caption(
+            "Feature-level patent counts can overlap because one publication "
+            "may be associated with multiple product features."
+        )
+
+        patent_details = selected.get("patent_details", {})
+        if patent_details:
+            with st.expander("View associated patents and claim-comparison evidence"):
+                for publication, details in patent_details.items():
+                    st.markdown(f"**{publication}**")
+                    for evidence in details.get("product_features", []):
+                        st.write(
+                            f"- Product feature: {evidence.get('product_feature', '')}"
+                        )
+                        st.write(
+                            f"  Match type: {evidence.get('match_type', '')}"
+                        )
+                        st.write(
+                            f"  Patent feature: {evidence.get('patent_feature', '')}"
+                        )
+                        if evidence.get("reasoning"):
+                            st.write(
+                                f"  Evidence: {evidence.get('reasoning')}"
+                            )
+
+
+def _render_critical_features(recommendations):
+    st.title("Critical Features & Priorities")
+    st.caption(
+        "Product features requiring attention based on technical importance, "
+        "patent relevance, and available claim-level evidence."
+    )
+
+    items = _recommendation_list(recommendations.critical_features)
+    if not items:
+        st.info("No critical features were identified from the available evidence.")
+        return
+
+    priority_order = {
+        "Highest": 0,
+        "High": 1,
+        "Moderate": 2,
+        "Lower": 3,
+    }
+    sorted_items = sorted(
+        items,
+        key=lambda item: priority_order.get(
+            _recommendation_value(item, "priority", "Lower"), 4
+        ),
+    )
+
+    priority_counts = {key: 0 for key in priority_order}
+    for item in sorted_items:
+        priority = _recommendation_value(item, "priority", "Lower")
+        if priority in priority_counts:
+            priority_counts[priority] += 1
+
+    st.subheader("Priority Distribution")
+    cols = st.columns(4)
+    for col, priority in zip(
+        cols, ["Highest", "High", "Moderate", "Lower"]
+    ):
+        col.metric(priority, priority_counts[priority])
+
+    matrix_items = [
+        item for item in sorted_items
+        if (
+            _recommendation_value(item, "technical_importance_score", 0) > 0
+            and _recommendation_value(item, "evidence_strength_score", 0) > 0
+        )
+    ]
+
+    st.subheader("Technical Importance vs. Evidence Strength")
+    if matrix_items:
+        fig, ax = plt.subplots(figsize=(8, 4.8))
+        x_values = [
+            _recommendation_value(item, "technical_importance_score", 0)
+            for item in matrix_items
+        ]
+        y_values = [
+            _recommendation_value(item, "evidence_strength_score", 0)
+            for item in matrix_items
+        ]
+        ax.scatter(x_values, y_values, s=90)
+        for item, x_value, y_value in zip(matrix_items, x_values, y_values):
+            ax.annotate(
+                _recommendation_value(item, "product_feature", "")[:28],
+                (x_value, y_value),
+                xytext=(5, 5),
+                textcoords="offset points",
+                fontsize=8,
+            )
+        ax.set_xlim(0.5, 5.5)
+        ax.set_ylim(0.5, 5.5)
+        ax.set_xticks(range(1, 6))
+        ax.set_yticks(range(1, 6))
+        ax.set_xlabel("Technical Importance (1–5)")
+        ax.set_ylabel("Evidence Strength (1–5)")
+        ax.grid(alpha=0.25)
+        fig.tight_layout()
+        st.pyplot(fig, use_container_width=True)
+        plt.close(fig)
+    else:
+        st.info(
+            "The priority matrix is not displayed because the available "
+            "evidence did not support numeric scores for the feature axes."
+        )
+
+    st.subheader("Ranked Product Features")
+    for item in sorted_items:
+        _render_recommendation_card(
+            _recommendation_value(item, "product_feature", "Product feature"),
+            _recommendation_value(item, "analysis", ""),
+            _recommendation_value(item, "priority", "Not classified"),
+            _recommendation_value(
+                item, "supporting_publication_numbers", []
+            ),
+        )
+
+
+def _render_design_alternatives(recommendations):
+    st.title("Design Alternatives")
+    st.caption(
+        "Potential engineering approaches for consideration in response to "
+        "patent-related technical limitations."
+    )
+
+    items = _recommendation_list(recommendations.design_alternatives)
+    if not items:
+        st.info("No evidence-supported design alternatives were identified.")
+        return
+
+    st.warning(
+        "These are potential engineering directions for evaluation. They are "
+        "not confirmed design-arounds and do not establish non-infringement or FTO."
+    )
+
+    for index, item in enumerate(items, start=1):
+        with st.container(border=True):
+            st.subheader(f"Potential Alternative {index}")
+            st.markdown("**Patent-related technical limitations**")
+            st.write(_recommendation_value(item, "patent_limitations", "Not specified"))
+            existing_col, alternative_col = st.columns(2)
+            with existing_col:
+                st.markdown("**Existing product approach**")
+                st.write(
+                    _recommendation_value(
+                        item, "existing_approach", "Requires confirmation"
+                    )
+                )
+            with alternative_col:
+                st.markdown("**Proposed design alternative**")
+                st.write(
+                    _recommendation_value(
+                        item, "alternative_approach", "Not specified"
+                    )
+                )
+            st.markdown("**Technical rationale**")
+            st.write(_recommendation_value(item, "technical_rationale", "Not specified"))
+            _render_publication_list(
+                _recommendation_value(
+                    item, "supporting_publication_numbers", []
+                )
+            )
+
+
+def _render_portfolio_insights(recommendations, analytics=None):
+    st.title("Portfolio Insights")
+    st.caption(
+        "Broader technical patterns and areas of concentration across the "
+        "analyzed patent portfolio."
+    )
+
+    if analytics and analytics.get("feature_analytics"):
+        feature_rows = analytics["feature_analytics"]
+        st.subheader("Technical Concentration Across Product Features")
+        labels = [item["display_feature"] for item in feature_rows]
+        rating_matrix = np.array([
+            [item["H"], item["M+"], item["L"], item["NR"]]
+            for item in feature_rows
+        ])
+        fig, ax = plt.subplots(
+            figsize=(8, max(3.5, 0.55 * len(labels) + 1.2))
+        )
+        heatmap = ax.imshow(rating_matrix, aspect="auto")
+        ax.set_yticks(range(len(labels)))
+        ax.set_yticklabels(labels)
+        ax.set_xticks(range(4))
+        ax.set_xticklabels(["H", "M+", "L", "NR"])
+        ax.set_xlabel("Patent Relevance Rating")
+        ax.set_title("Feature-wise Patent Relevance Heatmap")
+        fig.colorbar(heatmap, ax=ax, label="Unique publications")
+        fig.tight_layout()
+        st.pyplot(fig, use_container_width=True)
+        plt.close(fig)
+
+        st.subheader("Patent Concentration by Product Feature")
+        concentration = sorted(
+            feature_rows,
+            key=lambda item: item["total_patents"],
+            reverse=True,
+        )
+        try:
+            import plotly.express as px
+
+            treemap_data = [
+                {
+                    "Product Feature": item["display_feature"],
+                    "Associated Patents": item["total_patents"],
+                }
+                for item in concentration
+            ]
+            treemap = px.treemap(
+                treemap_data,
+                path=["Product Feature"],
+                values="Associated Patents",
+                title="Patent Concentration Across Product Features",
+            )
+            st.plotly_chart(treemap, use_container_width=True)
+        except ImportError:
+            st.bar_chart({
+                item["display_feature"]: item["total_patents"]
+                for item in concentration
+            }, horizontal=True)
+            st.caption(
+                "Install plotly to display the treemap; a horizontal bar chart "
+                "is shown as a fallback."
+            )
+
+    items = _recommendation_list(recommendations.portfolio_insights)
+    if not items:
+        st.info("No distinct portfolio-level insights were identified.")
+        return
+
+    for index, item in enumerate(items, start=1):
+        _render_recommendation_card(
+            f"{index}. {_recommendation_value(item, 'title', 'Portfolio observation')}",
+            (
+                f"**Observation:** {_recommendation_value(item, 'observation', '')}\n\n"
+                f"**Technical significance:** "
+                f"{_recommendation_value(item, 'technical_significance', '')}"
+            ),
+            publications=_recommendation_value(
+                item, "supporting_publication_numbers", []
+            ),
+        )
+
+
+def _render_strategic_action_plan(recommendations):
+    st.title("Strategic Action Plan")
+    st.caption(
+        "Recommended activities organized by priority and proposed time horizon."
+    )
+
+    actions = _recommendation_list(recommendations.strategic_actions)
+    if not actions:
+        st.info("No specific strategic actions were generated from the available evidence.")
+        return
+
+    priority_filter = st.multiselect(
+        "Filter by priority",
+        options=["High", "Medium", "Low"],
+        default=["High", "Medium", "Low"],
+        key="ai_rec_action_priority_filter",
+    )
+    timeline_order = {
+        "Immediate": 0,
+        "Short-term": 1,
+        "Medium-term": 2,
+    }
+    priority_order = {"High": 0, "Medium": 1, "Low": 2}
+
+    filtered = [
+        action for action in actions
+        if _recommendation_value(action, "priority", "Low") in priority_filter
+    ]
+    filtered.sort(
+        key=lambda action: (
+            priority_order.get(
+                _recommendation_value(action, "priority", "Low"), 3
+            ),
+            timeline_order.get(
+                _recommendation_value(action, "timeline", "Medium-term"), 3
+            ),
+        )
+    )
+
+    st.subheader("Strategic Roadmap")
+    roadmap_cols = st.columns(3)
+    for col, horizon in zip(
+        roadmap_cols, ["Immediate", "Short-term", "Medium-term"]
+    ):
+        horizon_actions = [
+            action for action in filtered
+            if _recommendation_value(action, "timeline", "") == horizon
+        ]
+        with col:
+            st.markdown(f"**{horizon}**")
+            if horizon_actions:
+                for roadmap_action in horizon_actions:
+                    st.markdown(
+                        "- " + _recommendation_value(
+                            roadmap_action, "action", "Recommended action"
+                        )
+                    )
+            else:
+                st.caption("No actions assigned.")
+
+    st.subheader("Action Details")
+    for index, action in enumerate(filtered, start=1):
+        with st.container(border=True):
+            st.markdown(
+                f"**{index}. {_recommendation_value(action, 'action', 'Action')}**"
+            )
+            cols = st.columns(3)
+            cols[0].metric(
+                "Priority",
+                _recommendation_value(action, "priority", "Not specified"),
+            )
+            cols[1].metric(
+                "Timeline",
+                _recommendation_value(action, "timeline", "Not specified"),
+            )
+            cols[2].metric(
+                "Suggested Team",
+                _recommendation_value(action, "suggested_team", "Not specified"),
+            )
+            st.markdown("**Reason for recommendation**")
+            st.write(_recommendation_value(action, "rationale", ""))
+            st.markdown("**Associated product features**")
+            st.write(
+                ", ".join(
+                    _recommendation_value(action, "associated_features", [])
+                    or []
+                ) or "Not specified"
+            )
+            st.markdown("**Expected outcome**")
+            st.write(_recommendation_value(action, "expected_outcome", ""))
+            _render_publication_list(
+                _recommendation_value(
+                    action, "supporting_publication_numbers", []
+                )
+            )
+
+
+def _render_final_decision(recommendations):
+    st.title("Final Decision & Governance")
+    st.caption(
+        "Consolidated assessment and information for technical, patent/legal, "
+        "and business governance review."
+    )
+
+    st.subheader("Overall Assessment")
+    with st.container(border=True):
+        st.write(recommendations.final_assessment)
+
+    st.subheader("Outstanding Uncertainties")
+    uncertainties = _recommendation_list(
+        recommendations.unresolved_uncertainties
+    )
+    if uncertainties:
+        for item in uncertainties:
+            st.markdown(f"- {item}")
+    else:
+        st.success("No unresolved uncertainties were explicitly returned by the AI. This does not replace independent verification.")
+
+    st.subheader("Governance Review")
+    st.caption(
+        "Complete these fields during human review. AI-generated recommendations "
+        "do not constitute legal clearance or commercialization approval."
+    )
+
+    governance_default = [
+        {
+            "Review Area": "Technical review",
+            "Responsible Team": "Engineering / R&D",
+            "Approval Status": "Pending",
+            "Reviewer": "",
+            "Review Date": "",
+        },
+        {
+            "Review Area": "Patent and legal review",
+            "Responsible Team": "Patent / Legal",
+            "Approval Status": "Pending",
+            "Reviewer": "",
+            "Review Date": "",
+        },
+        {
+            "Review Area": "Business review",
+            "Responsible Team": "Product / Business Strategy",
+            "Approval Status": "Pending",
+            "Reviewer": "",
+            "Review Date": "",
+        },
+    ]
+
+    if "ai_rec_governance_table" not in st.session_state:
+        st.session_state.ai_rec_governance_table = governance_default
+
+    st.session_state.ai_rec_governance_table = st.data_editor(
+        st.session_state.ai_rec_governance_table,
+        use_container_width=True,
+        hide_index=True,
+        num_rows="fixed",
+        column_config={
+            "Approval Status": st.column_config.SelectboxColumn(
+                options=["Pending", "In Review", "Approved", "Requires Action"],
+                required=True,
+            ),
+        },
+        key="ai_rec_governance_editor",
+    )
+
+    st.warning(
+        "The AI output is a technical portfolio screening aid. Final FTO and "
+        "commercialization decisions require appropriate claim, jurisdiction, "
+        "legal-status, product-implementation, and legal review."
+    )
+
+
+# ============================================================
+# DECK-STYLE AI RECOMMENDATIONS PAGE
+# ============================================================
+
+AI_REC_SECTIONS = [
+    ("OVERVIEW", "Product Description & Executive Summary",
+     "Start with the portfolio snapshot, then drill into the features behind it."),
+    ("TECHNICAL ANALYSIS", "Feature-wise Patent Landscape",
+     "Feature-level counts overlap; one patent can map to several features."),
+    ("TECHNICAL ANALYSIS", "Critical Features & Priorities",
+     "Priority reflects technical importance and claim-level evidence, not patent counts alone."),
+    ("STRATEGIC INSIGHTS", "Design Alternatives",
+     "These are engineering directions to evaluate, not confirmed design-arounds."),
+    ("STRATEGIC INSIGHTS", "Portfolio Insights",
+     "Look for recurring technical approaches rather than raw patent counts."),
+    ("DECISION & REPORTING", "Strategic Action Plan",
+     "Priority says how important an action is; timeline says when to do it."),
+    ("DECISION & REPORTING", "Final Decision & Governance",
+     "This is a screening aid and is not legal clearance or an FTO opinion."),
+]
+
+AI_REC_SHORT_LABELS = [
+    "Executive Summary",
+    "Feature Landscape",
+    "Critical Features",
+    "Design Alternatives",
+    "Portfolio Insights",
+    "Action Plan",
+    "Final Decision",
+]
+
+AI_REC_CSS = """
+<style>
+.ai-pill {display:inline-block; background:#FFF3E0; color:#B45309;
+    border:1px solid #F4B96B; border-radius:20px; padding:6px 14px;
+    font-size:0.8rem; font-weight:700; letter-spacing:.04em;}
+.ai-nav-head {font-weight:700; color:#F4512A; font-size:0.75rem;
+    letter-spacing:.06em; padding:14px 0 4px 0;}
+.ai-counter {text-align:center; font-weight:700; padding-top:6px;
+    font-family:monospace; color:#10243c;}
+.ai-keypoint {background:#FFF8E1; border:1px solid #F4D58D;
+    border-radius:8px; padding:10px 16px; margin-top:10px;
+    font-size:0.9rem; color:#4a3b00;}
+.ai-keypoint b {background:#F5A623; color:#fff; border-radius:4px;
+    padding:2px 8px; margin-right:10px; font-size:0.75rem;}
+
+/* metric cards: white card with readable dark text */
+div[data-testid="stMetric"] {background:#FFFFFF;
+    border:1px solid #E2E5E9; border-radius:10px; padding:12px;}
+div[data-testid="stMetric"] [data-testid="stMetricLabel"],
+div[data-testid="stMetric"] [data-testid="stMetricLabel"] *,
+div[data-testid="stMetric"] [data-testid="stMetricValue"],
+div[data-testid="stMetric"] [data-testid="stMetricValue"] * {
+    color:#10243c !important;
+}
+
+/* metric percentage + arrow: orange to match the layout */
+div[data-testid="stMetricDelta"] {
+    color:#F4512A !important;
+    background-color:#FFF0EB !important;
+}
+div[data-testid="stMetricDelta"] svg,
+div[data-testid="stMetricDeltaIcon-Up"],
+div[data-testid="stMetricDeltaIcon-Down"],
+div[data-testid="stMetricDeltaIcon"] {
+    display:none !important;
+}
+div[data-testid="stMetricDelta"]::before {
+    content:"▲";
+    font-size:0.6rem;
+    margin-right:5px;
+    color:#F4512A;
+}
+div[data-testid="stMetricDelta"] div,
+div[data-testid="stMetricDelta"] p {
+    color:#F4512A !important;
+}
+
+/* alert boxes (warning/info/success): readable text */
+div[data-testid="stAlert"] p,
+div[data-testid="stAlert"] li,
+div[data-testid="stAlert"] [data-testid="stMarkdownContainer"] * {
+    color:#1f2937 !important;
+}
+
+/* section navigation: inactive = white, active = orange */
+[class*="st-key-ai_rec_nav_"] button[data-testid="stBaseButton-secondary"],
+[class*="st-key-ai_rec_nav_"] button[kind="secondary"] {
+    background:#FFFFFF !important; color:#10243c !important;
+    border:1px solid #D5DAE1 !important;
+}
+[class*="st-key-ai_rec_nav_"] button[data-testid="stBaseButton-primary"],
+[class*="st-key-ai_rec_nav_"] button[kind="primary"] {
+    background:#F4512A !important; color:#FFFFFF !important;
+}
+
+/* keep the top bar clear of the fixed app header */
+div[data-testid="stMainBlockContainer"],
+section.main .block-container {
+    padding-top: 3.2rem !important;
+}
+
+/* compact navigation panel: every section visible without scrolling */
+.st-key-ai_rec_navbox {
+    background:#FFFFFF; border:1px solid #E2E5E9; border-radius:12px;
+    padding:0.7rem 0.7rem 0.8rem 0.7rem; gap:0.3rem !important;
+}
+.st-key-ai_rec_navbox [data-testid="stVerticalBlock"] { gap:0.3rem !important; }
+.st-key-ai_rec_navbox button {
+    min-height:2rem !important; padding:0.15rem 0.6rem !important;
+}
+.st-key-ai_rec_navbox button p {
+    font-size:0.82rem !important; line-height:1.25 !important; margin:0 !important;
+}
+[class*="st-key-ai_rec_nav_"] button {
+    justify-content:flex-start !important; text-align:left !important;
+}
+[class*="st-key-ai_rec_nav_"] button p { text-align:left !important; }
+.ai-nav-title {
+    font-weight:800; color:#10243c; font-size:0.8rem;
+    letter-spacing:.05em; padding:4px 0 0 2px;
+}
+.ai-nav-head {
+    font-weight:700; color:#F4512A; font-size:0.66rem;
+    letter-spacing:.07em; padding:6px 0 0 2px;
+}
+.ai-nav-hr { border:none; border-top:1px solid #E2E5E9; margin:4px 0; }
+
+/* left-aligned nav button text */
+[class*="st-key-ai_rec_nav_"] button > div,
+[class*="st-key-ai_rec_nav_"] button [data-testid="stMarkdownContainer"] {
+    width:100% !important; justify-content:flex-start !important;
+    text-align:left !important;
+}
+.st-key-ai_rec_regen { margin-top:10px; }
+
+/* compact prev/next buttons */
+.st-key-ai_rec_prev button, .st-key-ai_rec_next button {
+    min-height:2.1rem !important; padding:0.2rem 0.6rem !important;
+}
+</style>
+"""
+
+
+def _ai_rec_go_to(index):
+    st.session_state.ai_rec_idx = max(0, min(index, len(AI_REC_SECTIONS) - 1))
+
+
+def _ai_rec_close():
+    st.session_state.show_ai_recommendations = False
+
+
+def render_ai_recommendations_page(
+    patent_results=None,
+    product_description=None,
+):
+    """
+    Deck-style AI Recommendations page: section navigation on the left,
+    one section per 'slide' on the right, with prev/next controls on top.
+    Opened from the AI Recommendations button after results are approved.
+    """
+    import hashlib
+
+    results, description = _resolve_recommendation_inputs(
+        patent_results=patent_results,
+        product_description=product_description,
+    )
+
+    st.markdown(AI_REC_CSS, unsafe_allow_html=True)
+
+    # Category labels (OVERVIEW, TECHNICAL ANALYSIS, ...) are drawn as a
+    # ::before label on the first button of each group, so they always take
+    # up real space and can never be overlapped by the buttons.
+    _label_css = []
+    _seen = None
+    for _i, (_cat, _n, _k) in enumerate(AI_REC_SECTIONS):
+        if _cat != _seen:
+            _label_css.append(
+                f'.st-key-ai_rec_nav_{_i}::before {{'
+                f'content:"{_cat}"; display:block; font-weight:700; '
+                f'font-size:0.66rem; letter-spacing:.07em; color:#F4512A; '
+                f'padding:8px 0 4px 2px; line-height:1.2;}}'
+            )
+            _seen = _cat
+    st.markdown(
+        "<style>" + "\n".join(_label_css) + "</style>",
+        unsafe_allow_html=True,
+    )
+
+    if not results or not description.strip():
+        st.warning("Final patent results and the product description are required.")
+        st.button("← Back to Results", on_click=_ai_rec_close)
+        return
+
+    # Generate once per source dataset; moving between sections reuses it.
+    signature = hashlib.sha256(
+        (description + "|" + "|".join(
+            str(_get_value(r, "publication_number", "")) for r in results
+        )).encode("utf-8")
+    ).hexdigest()
+
+    bundle = st.session_state.get("ai_recommendations_bundle")
+    if bundle is None or bundle.get("source_signature") != signature:
+        with st.spinner(
+            "Analyzing the approved patent portfolio and generating recommendations..."
+        ):
+            try:
+                analytics, recommendations = generate_ai_recommendations(
+                    results, description
+                )
+            except Exception as exc:
+                st.error(f"Unable to generate AI Recommendations: {exc}")
+                st.button("← Back to Results", on_click=_ai_rec_close)
+                return
+        bundle = {
+            "analytics": analytics,
+            "recommendations": recommendations,
+            "source_signature": signature,
+            "report_bytes": None,
+        }
+        st.session_state.ai_recommendations_bundle = bundle
+
+    analytics = bundle["analytics"]
+    recommendations = bundle["recommendations"]
+
+    idx = st.session_state.setdefault("ai_rec_idx", 0)
+    idx = max(0, min(idx, len(AI_REC_SECTIONS) - 1))
+    category, title, key_point = AI_REC_SECTIONS[idx]
+
+    nav_col, main_col = st.columns([1, 3.6], gap="medium")
+
+    # ---------------- LEFT: navigation ----------------
+    with nav_col:
+        try:
+            nav_box = st.container(key="ai_rec_navbox")
+        except TypeError:  # older Streamlit without container keys
+            nav_box = st.container()
+
+        with nav_box:
+            st.button(
+                "← Back to Results",
+                use_container_width=True,
+                key="ai_rec_back",
+                on_click=_ai_rec_close,
+            )
+            st.markdown(
+                "<div class='ai-nav-title'>AI RECOMMENDATIONS</div>",
+                unsafe_allow_html=True,
+            )
+
+            for i, (cat, name, _) in enumerate(AI_REC_SECTIONS):
+                st.button(
+                    f"{i + 1}  {AI_REC_SHORT_LABELS[i]}",
+                    key=f"ai_rec_nav_{i}",
+                    use_container_width=True,
+                    type="primary" if i == idx else "secondary",
+                    on_click=_ai_rec_go_to,
+                    args=(i,),
+                )
+
+            if st.button("Regenerate", use_container_width=True, key="ai_rec_regen"):
+                st.session_state.ai_recommendations_bundle = None
+                st.rerun()
+
+            # Build the Word report once and cache it in the bundle.
+            if bundle["report_bytes"] is None:
+                try:
+                    bundle["report_bytes"] = generate_ai_recommendations_report(
+                        results,
+                        description,
+                        analytics=analytics,
+                        recommendations=recommendations,
+                    ).getvalue()
+                except Exception as exc:
+                    st.warning(f"DOCX report could not be prepared: {exc}")
+            if bundle["report_bytes"]:
+                st.download_button(
+                    "Download DOCX Report",
+                    data=bundle["report_bytes"],
+                    file_name="RelevanceIQ_AI_Recommendations.docx",
+                    mime=(
+                        "application/vnd.openxmlformats-officedocument."
+                        "wordprocessingml.document"
+                    ),
+                    use_container_width=True,
+                    key="ai_rec_download_docx",
+                )
+
+    # ---------------- RIGHT: "slide" ----------------
+    with main_col:
+        top = st.columns([3, 1, 1.6, 1])
+        top[0].markdown(
+            f"<span class='ai-pill'>Section: {category}</span>",
+            unsafe_allow_html=True,
+        )
+        top[1].button(
+            "← Prev",
+            key="ai_rec_prev",
+            disabled=idx == 0,
+            use_container_width=True,
+            on_click=_ai_rec_go_to,
+            args=(idx - 1,),
+        )
+        top[2].markdown(
+            f"<div class='ai-counter'>Section {idx + 1} of {len(AI_REC_SECTIONS)}</div>",
+            unsafe_allow_html=True,
+        )
+        top[3].button(
+            "Next →",
+            key="ai_rec_next",
+            disabled=idx == len(AI_REC_SECTIONS) - 1,
+            use_container_width=True,
+            on_click=_ai_rec_go_to,
+            args=(idx + 1,),
+        )
+
+        renderers = [
+            lambda: _render_executive_summary(analytics, recommendations, description),
+            lambda: _render_feature_landscape(analytics),
+            lambda: _render_critical_features(recommendations),
+            lambda: _render_design_alternatives(recommendations),
+            lambda: _render_portfolio_insights(recommendations, analytics),
+            lambda: _render_strategic_action_plan(recommendations),
+            lambda: _render_final_decision(recommendations),
+        ]
+
+        with st.container(border=True):
+            renderers[idx]()
+
+        st.markdown(
+            f"<div class='ai-keypoint'><b>KEY POINT</b>{key_point}</div>",
+            unsafe_allow_html=True,
+        )

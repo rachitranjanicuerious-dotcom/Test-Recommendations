@@ -103,16 +103,6 @@ def load_project_few_shot_examples(state : RelevanceState):
     return "\n".join(examples)
 
 
-def build_common_fto_system_prompt(few_shot_examples):
-    """
-    Build the stable prompt prefix used by both FTO analyses.
-    Keeping this prefix identical maximizes OpenAI prompt-cache hits.
-    """
-    return COMMON_FTO_INSTRUCTIONS.replace(
-        "{few_shot_examples}",
-        few_shot_examples
-    )
-
 # 1. PRODUCT FEATURE EXTRACTION
 # ============================================================
 class FeatureExtraction(BaseModel):
@@ -128,10 +118,15 @@ feature_parser = PydanticOutputParser(
 def extract_patent_features(state: RelevanceState):
     
     prompt = f"""
-You are an experienced patent analyst performing an FTO
+You are a highly experienced patent analyst performing an FTO
 (Freedom-to-Operate) technical analysis.
 
-Extract technical features from the patent claims.
+Your task is to extract the CORE TECHNICAL FEATURES from the patent claims.
+
+The purpose is to identify the technical limitations that define
+the claimed invention while preserving the actual claim hierarchy.
+
+Extract core technical features from the patent claims.
 
 SOURCE PRIORITY:
 1. Independent Claims — identify core mandatory limitations.
@@ -140,13 +135,15 @@ SOURCE PRIORITY:
 Classify every extracted technical feature into PRIMARY or SECONDARY.
 
 PRIMARY FEATURES:
-- Technical limitations appearing in independent claims.
+- Core technical components.
+- Required technical mechanisms.
 - Features defining the core claimed combination.
 
 SECONDARY FEATURES:
 - Additional technical limitations.
-- Limitations introduced by dependent claims.
-- Supporting, optional, control, or auxiliary features.
+- Additional mechanisms or processing steps.
+- Specific configurations or arrangements.
+- Other technical limitations introduced by dependent claims.
 
 IMPORTANT:
 A dependent-claim limitation must NOT be treated as a mandatory
@@ -273,10 +270,10 @@ Compare the technical
 relationship in each example with the current product and patent.
 
 General Few-Shot Examples ({few_shot_examples}): 
-Generalized examples of product descriptions, corresponding patent claims, and their relevance ratings. These guide the model's overall relevance assessment approach.
+Generalized examples of product descriptions, corresponding patent claims, and their relevance ratings. 
 
 Project-Specific Examples ({project_examples}):
- Product-specific examples containing the particular product description, corresponding patent claims, and relevance ratings. These guide the model's assessment based on the specific product's technical context.
+Product-specific examples containing the particular product description, corresponding patent claims, and relevance ratings. These guide the model's assessment based on the specific product's technical context.
 
 ============================================================
 CLAIM-CENTRIC FTO ANALYSIS
@@ -465,7 +462,7 @@ CLAIM-BY-CLAIM ANALYSIS PROCESS
 For each candidate claim:
 
 Step 1:
-Read the complete actual claim.
+Read the complete claims.
 
 Step 2:
 Identify its mandatory limitations.
@@ -518,8 +515,7 @@ STRONGEST CLAIM PRINCIPLE
 Identify the strongest 1–3 patent claims relevant to the product.
 
 The final rating should be based primarily on the strongest meaningful
-claim-to-product correspondence rather than an average across
-unrelated claims.
+claim-to-product correspondence.
 
 A single highly relevant  claim can be sufficient to make the
 patent highly relevant when the applicable rating framework supports
@@ -675,6 +671,17 @@ For M+ or L, the reasoning must clearly answer:
 "What specific claim limitation or claim-related distinction is responsible for this rating?"
 
 """
+
+def build_common_fto_system_prompt(
+    few_shot_examples,
+    project_examples
+):
+    return (
+        COMMON_FTO_INSTRUCTIONS
+        .replace("{few_shot_examples}", few_shot_examples)
+        .replace("{project_examples}", project_examples)
+    )
+
 # ============================================================
 # 5. FINAL ANALYSIS
 # ============================================================
@@ -690,8 +697,9 @@ def final_analysis(state: RelevanceState):
 
     # The common FTO instructions + few-shot examples -- System Message
     common_fto_system_prompt = build_common_fto_system_prompt(
-        few_shot_examples  + "\n\n"  + project_examples 
-    )
+    few_shot_examples,
+    project_examples
+)
 
     # ========================================================
     # FRAMEWORK-ONLY FTO ANALYSIS
@@ -705,41 +713,27 @@ The common FTO methodology, claim rules, confidence rules, and
 few-shot calibration examples are already provided in the system
 message. Apply them exactly.
 
-For determining the rating, use the definitions of relevance ratings only provided by the user not the one specified in detailed_prompt section.
+For determining the rating, use the definitions of relevance ratings only provided by the user.
 ============================================================
 RELEVANCE FRAMEWORK
 ============================================================
 
-The user has supplied the following relevance framework:
+The user has provided the following relevance framework:
 
 {state["relevance_framework"]}
 
 After completing the FTO analysis, use this user-provided
 framework to calibrate the final H / M+ / L / NR rating.
 
-The user-provided framework determines the meaning and threshold of
+The user-provided framework determines the meaning and conditions suitable to
 H, M+, L, NR for this analysis.
 
 Do not invent or use a different rating framework.
-
-The relevance rating must be exactly one of:
-
-H
-M+
-L
-NR
-
 ============================================================
 ANALYSIS INDEPENDENCE
 ============================================================
-
-Perform this analysis independently as per the relevance framework provided by the user.
-
 Perform the complete claim-centric FTO analysis required by the common
 FTO methodology before assigning the Framework-Only rating.
-
-# Do not downgrade H to M+ or L solely because a product limitation is
-# not explicitly stated. Do not treat silence as affirmative absence.
 
 Do not downgrade H merely because a minor, routine, contextual, or
 implementation-specific product limitation is not explicitly stated.
@@ -786,10 +780,10 @@ SECONDARY PATENT FEATURES:
 ANALYSIS TASK
 ============================================================
 
-Identify the strongest actual claim or claims relevant to the product.
+Identify the strongest core technical claims relevant to the product.
 
 Perform the complete claim analysis according to the FTO
-methodology.
+methodology described.
 
 Then apply the USER-PROVIDED RELEVANCE FRAMEWORK to determine the
 final rating.
@@ -805,14 +799,7 @@ NR
 RATIONALE
 ============================================================
 
-Write exactly 2–3 sentences.
-
-The rationale must:
-- identify the relevant actual claimed subject matter;
-- identify the corresponding product functionality;
-- explain the technical relationship;
-- apply the user's relevance framework;
-- identify the most important material distinction where supported;
+Write exactly 2–3 sentences as per the RATIONALE INSTRUCTIONS given in common_fto_instructions.
 
 The rationale must be specific to the actual product and patent.
 
@@ -907,16 +894,6 @@ Return ONLY valid JSON.
     # DETAILED FTO ANALYSIS
     # ========================================================
 
-    framework_only_rating = state.get(
-        "relevance_framework_only",
-        "error"
-    )
-
-    framework_only_rationale = state.get(
-        "rationale_framework_only",
-        ""
-    )
-
     detailed_prompt = f"""
 
 You are an experienced Patent Analyst.
@@ -925,76 +902,22 @@ You are performing the DETAILED FTO RELEVANCE ANALYSIS.
 
 The common FTO methodology, claim rules, confidence rules, and
 few-shot calibration examples are already provided in the system
-message. Apply them exactly.
+message. Apply them exactly to learn the analysis.
 
-============================================================
-TWO-STAGE RATING PROCESS
-============================================================
-
-This analysis is the SECOND STAGE of a two-stage process.
-
-STAGE 1 - FRAMEWORK-ONLY ANALYSIS
-
-A separate analysis first evaluated the patent using the
-USER-PROVIDED RELEVANCE FRAMEWORK.
-
-Its provisional result was:
-
-Framework-Only Rating:
-{framework_only_rating}
-
-Framework-Only Rationale:
-{framework_only_rationale}
-
-For the detailed analyis assume the Framework-Only result as provisional.
-
-STAGE 2 - DETAILED FTO VALIDATION
-
-Your task is now to perform the detailed FTO analysis and
-validate the Framework-Only rating against the actual patent claims
-and product evidence.
-
-Do NOT automatically agree with the Framework-Only rating.
-
-Do NOT automatically downgrade it either.
-
-Instead:
+DETAILED FTO ANALYSISs
 
 1. Perform the detailed FTO claim analysis.
-2. Identify the strongest actual relevant claims.
+2. Identify the strongest/core actual relevant claims.
 3. Identify their mandatory technical limitations.
 4. Compare those limitations against the product evidence.
-5. Determine whether the Framework-Only rating is supported by the
-   actual claim evidence.
-6. If the Framework-Only rating is supported, KEEP THE SAME RATING.
-7. If the Framework-Only rating is not supported because the detailed
-   analysis establishes a material technical distinction or another
-   claim-centric reason that changes the applicable rating, CORRECT
-   THE FINAL DETAILED RATING.
-8. The final detailed rating must be stored in the existing
+5. The final detailed rating must be stored in the existing
    `relevance` field.
-9. The original Framework-Only rating must remain unchanged in the
-   existing `relevance_framework_only` field.
 
 IMPORTANT:
 
-The Framework-Only analysis is the starting rating.
-The detailed FTO analysis is the validation/correction stage.
+Routine or obvious implementation details must not be assumed to exist
+in the product without supporting evidence.
 
-If the Framework-Only rating is technically supported after the
-detailed analysis, the final `relevance` MUST equal the
-Framework-Only rating.
-
-Do NOT change the rating merely because:
-- a claim contains additional details;
-- a product detail is not mentioned;
-- the product description is incomplete;
-- terminology differs;
-- an implementation detail is different;
-- a routine/conventional feature differs;
-- the Framework-Only rationale is less detailed than your analysis.
-
-Silence is NOT affirmative absence if it is very obvious or routine.
 ============================================================
 DETAILED RATING CALIBRATION
 ============================================================
@@ -1012,67 +935,58 @@ H — HIGHLY RELEVANT
 
 Assign H when at least one actual patent claim is directed to the same
 or substantially aligned core technical functionality as the product,
-and there is no clearly established material limitation of at least one patent claim that the
-product lacks, cannot satisfy, or is technically incompatible with.
+and there is no clearly established core material limitation of at least one patent claim that the product lacks, or is technically incompatible with.
 
-H can still be appropriate when some claim details are:
+H can still be appropriate(if it satisfies the actual core technical functions) when some claim details are:
 - not explicitly disclosed;
 - uncertain;
 - described using different terminology;
 - implementation-specific;
 - contextual;
 - routine technical details;
-- not disclosed but are obvious in that context
+
 
 Do not require the product description to reproduce every minor/ routine claim detail
 before assigning H.
 
 However, do not assign H when the product evidence clearly establishes
-that a material limitation required by the relevant claim is absent or
+that a core material limitation required by the relevant claim is absent or
 technically incompatible.
-
-# Added
-
-An important limitation that is NOT DISCLOSED / UNCERTAIN may prevent H
-when that limitation materially narrows the claimed technical solution.
 
 ------------------------------------------------------------
 M+ — RELEVANT
 ------------------------------------------------------------
 
-Assign M+ when there is substantial technical overlap between the
-product and an actual patent claim, but the correspondence is not
-strong enough for H under the applicable relevance standard.
+Assign M+ when there is substantial core technical correspondence between the product and at least one actual patent claim, but the correspondence does not meet the requirements for H under the common FTO rating rules.
 
 This may occur when:
-- a meaningful material claim limitation is affirmatively shown to
-  be absent or technically different; or
-- the core functionality substantially overlaps but an important
-  claim limitation remains unresolved and prevents a high-confidence H
-  classification under the applicable relevance standard.
+
+The product and the claimed invention share a meaningful technical architecture, combination of features, or core technical mechanism, but a material claim limitation is affirmatively shown to be absent or technically different.
+
+The core technical functionality and claimed combination substantially correspond, but an important material claim limitation remains NOT DISCLOSED / UNCERTAIN and prevents a sufficiently supported H rating.
+
+A missing material limitation does not automatically justify M+. Consider whether the remaining technical correspondence is substantial enough to support M+ rather than L or NR.
 
 Do NOT assign M+ merely because a limitation is not mentioned.
 
-Do NOT treat uncertainty as confirmed absence.
+M+ should require meaningful correspondence with the product's technical architecture or a meaningful combination of its technical features, not just an individual generic component.
 
 ------------------------------------------------------------
 L — LESS RELEVANT
 ------------------------------------------------------------
 
-Assign L when the patent's patent claims are not meaningfully directed
-to the product's core technical functionality.
+Assign L when the patent's claims have some identifiable technical relationship, but it is weak, limited, or materially distinguished from the claimed technical solution.
 
 L is appropriate when:
-- the claimed technical concept is fundamentally different;
+- the claimed technical concept or underlying mechanism is fundamentally different from the product's technical implementation;
 - important material claim limitations clearly distinguish the claimed
   invention from the product;
-- the strongest correspondence is only generic or peripheral; 
-- the overlap is primarily at the level of field or purpose;
-- the product does not technically correspond to the actual claimed
-  combination of even at least one claim.
+- the strongest correspondence is only generic or peripheral components, features, or functionality; 
+- The overlap exists primarily at the level of technical field, intended purpose, or general functionality, without meaningful correspondence in the underlying technical implementation.
+- The product does not meaningfully correspond to the core technical combination required by even one patent claim
   
 A limitation should support an L rating only when it is technically
-meaningful and materially distinguishes the claimed solution.
+meaningful and materially distinguishes the claimed solution from the product.
 
 Do not assign L solely because one or more product details are
 undisclosed or uncertain or routine.
@@ -1081,17 +995,13 @@ undisclosed or uncertain or routine.
 NR - Non Relevant
 -------------------------------------------------------------
 
-Assign NR only when the patent claims do not meaningfully correspond to any
-primary technical feature or core technical functionality of the product.
+Assign NR when the patent's claims have no meaningful technical relationship with the strongest claims and the product's core technical functionality. 
 
-If an actual claim shares a meaningful primary product functionality or
-technical architecture but also contains material limitations that the
-product does not establish, the rating should generally be M+ or L rather
-than NR, depending on the degree of technical overlap.
+NR is appropriate when:
 
-NR should be reserved for cases where the strongest actual claims are
-substantially unrelated to the product's primary technical functionality.
--------------------------------------------------------------
+The strongest independent claims are directed to technical concepts or mechanisms that have no meaningful correspondence with the product's core technical functionality.
+Any apparent overlap is limited to incidental terminology, generic components, or unrelated peripheral features.
+The patent and product may belong to the same technical field or serve a similar general purpose, but their claimed and implemented technical solutions are substantially unrelated.
 
 ============================================================
 INPUTS
@@ -1139,7 +1049,7 @@ Identify the strongest 1–3 actual patent claims relevant to the product.
 
 Analyze those claims according to the shared FTO methodology.
 
-For the strongest relevant claims, identify the important technical
+For the strongest relevant claims, identify the important core technical
 limitations and compare them against the product.
 
 Return comparisons only for important limitations of the strongest
@@ -1171,29 +1081,8 @@ limitation is absent, incompatible, or materially different.
 
 Do not use No Match merely because the product description is silent.
 
-============================================================
-FINAL RATING DECISION
-============================================================
 
-After completing the detailed analysis:
-
-- If the Framework-Only rating is supported, set `relevance` to
-  exactly the same rating.
-- If the Framework-Only rating is not supported because of a material
-  claim-supported distinction identified by the detailed analysis,
-  correct `relevance`. The corrected relevance can be any one of H, M+, L, NR whatever the detailed analysis finds accurate (not just one rating below or above). 
-- The final `relevance` must be exactly one of:
-
-H
-M+
-L
-NR
-
-The `relevance_framework_only` field is NOT part of this output and
-must NOT be overwritten by this analysis.
-
-The rationale must explain the FINAL detailed rating, not merely repeat
-the Framework-Only rationale.
+The rationale must explain the FINAL detailed rating not merely repeat the Framework-Only rationale.
 
 ============================================================
 OUTPUT
@@ -1206,13 +1095,6 @@ Return:
 3. rationale
 4. confidence
 5. reasoning
-
-The relevance must be exactly one of:
-
-H
-M+
-L
-NR
 
 The rationale must contain exactly 2–3 sentences.
 
