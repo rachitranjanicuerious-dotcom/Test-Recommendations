@@ -2199,11 +2199,31 @@ section.main .block-container {
 }
 
 /* compact navigation panel: every section visible without scrolling */
+
+
+/* Sticky AI Recommendations navigation panel */
 .st-key-ai_rec_navbox {
-    background:#FFFFFF; border:1px solid #E2E5E9; border-radius:12px;
-    padding:0.7rem 0.7rem 0.8rem 0.7rem; gap:0.3rem !important;
-    min-height: calc(100vh - 7rem);
+    position: fixed !important;
+
+    top: 70px !important;
+    left: 5.3vw !important;
+
+    width: 18.3rem !important;
+    max-height: calc(100vh - 90px) !important;
+
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+
+    background: #FFFFFF !important;
+    border: 1px solid #E2E5E9 !important;
+    border-radius: 12px !important;
+
+    padding: 0.7rem 0.7rem 0.8rem 0.7rem !important;
+
+    z-index: 9999 !important;
+    box-sizing: border-box !important;
 }
+
 .st-key-ai_rec_navbox [data-testid="stVerticalBlock"] { gap:0.3rem !important; }
 .st-key-ai_rec_navbox button {
     min-height:2rem !important; padding:0.15rem 0.6rem !important;
