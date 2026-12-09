@@ -1030,7 +1030,7 @@ or generic AI recommendations.
 - unresolved_uncertainties: list material technical, claim, jurisdiction,
   ownership, or legal-status information that is not established by the inputs.
 - Do not invent a final approval, sign-off, legal status, or commercialization
-  decision. The report will provide blank governance fields for human review.
+  decision.
 
 CROSS-SECTION RULES
 - Use unique publication numbers and ensure each cited publication supports
@@ -1446,13 +1446,11 @@ def generate_ai_recommendations_report(
             action_rows.append([
                 item.action,
                 item.priority,
-                item.timeline,
-                item.suggested_team,
                 item.expected_outcome
             ])
         _add_dataframe_style_table(
             document,
-            ["Recommended Action", "Priority", "Timeline", "Suggested Team", "Expected Outcome"],
+            ["Recommended Action", "Priority", "Expected Outcome"],
             action_rows
         )
         for index, item in enumerate(recommendations.strategic_actions, start=1):
@@ -1465,29 +1463,12 @@ def generate_ai_recommendations_report(
     else:
         document.add_paragraph("No specific strategic actions were generated from the available evidence.")
 
-    document.add_heading("4.2 Final Decision & Governance", level=2)
+    document.add_heading("4.2 Final Decision", level=2)
     document.add_heading("Overall Assessment", level=3)
     document.add_paragraph(recommendations.final_assessment)
 
     document.add_heading("Unresolved Uncertainties", level=3)
     add_bullets(recommendations.unresolved_uncertainties)
-
-    document.add_heading("Governance Review & Sign-off", level=3)
-    document.add_paragraph(
-        "The following fields are provided for human review and must be completed "
-        "by the relevant technical, patent/legal, and business stakeholders. "
-        "They are intentionally not populated by the AI."
-    )
-    governance_rows = [
-        ["Technical review", "Engineering / R&D", "Pending", "To be assigned"],
-        ["Patent and legal review", "Patent / Legal", "Pending", "To be assigned"],
-        ["Business review", "Product / Business Strategy", "Pending", "To be assigned"]
-    ]
-    _add_dataframe_style_table(
-        document,
-        ["Review Area", "Suggested Owner", "Approval Status", "Reviewer / Review Date"],
-        governance_rows
-    )
 
     # Methodology and limitations retained as a report note, not a separate
     # recommendation subsection.
@@ -2012,9 +1993,7 @@ def _render_portfolio_insights(recommendations, analytics=None):
 
 def _render_strategic_action_plan(recommendations):
     st.title("Strategic Action Plan")
-    st.caption(
-        "Recommended activities organized by priority and proposed time horizon."
-    )
+    st.caption("Recommended activities organized by priority.")
 
     actions = _recommendation_list(recommendations.strategic_actions)
     if not actions:
@@ -2027,11 +2006,6 @@ def _render_strategic_action_plan(recommendations):
         default=["High", "Medium", "Low"],
         key="ai_rec_action_priority_filter",
     )
-    timeline_order = {
-        "Immediate": 0,
-        "Short-term": 1,
-        "Medium-term": 2,
-    }
     priority_order = {"High": 0, "Medium": 1, "Low": 2}
 
     filtered = [
@@ -2039,29 +2013,22 @@ def _render_strategic_action_plan(recommendations):
         if _recommendation_value(action, "priority", "Low") in priority_filter
     ]
     filtered.sort(
-        key=lambda action: (
-            priority_order.get(
-                _recommendation_value(action, "priority", "Low"), 3
-            ),
-            timeline_order.get(
-                _recommendation_value(action, "timeline", "Medium-term"), 3
-            ),
+        key=lambda action: priority_order.get(
+            _recommendation_value(action, "priority", "Low"), 3
         )
     )
 
     st.subheader("Strategic Roadmap")
     roadmap_cols = st.columns(3)
-    for col, horizon in zip(
-        roadmap_cols, ["Immediate", "Short-term", "Medium-term"]
-    ):
-        horizon_actions = [
+    for col, level in zip(roadmap_cols, ["High", "Medium", "Low"]):
+        level_actions = [
             action for action in filtered
-            if _recommendation_value(action, "timeline", "") == horizon
+            if _recommendation_value(action, "priority", "") == level
         ]
         with col:
-            st.markdown(f"**{horizon}**")
-            if horizon_actions:
-                for roadmap_action in horizon_actions:
+            st.markdown(f"**{level} Priority**")
+            if level_actions:
+                for roadmap_action in level_actions:
                     st.markdown(
                         "- " + _recommendation_value(
                             roadmap_action, "action", "Recommended action"
@@ -2076,18 +2043,9 @@ def _render_strategic_action_plan(recommendations):
             st.markdown(
                 f"**{index}. {_recommendation_value(action, 'action', 'Action')}**"
             )
-            cols = st.columns(3)
-            cols[0].metric(
-                "Priority",
-                _recommendation_value(action, "priority", "Not specified"),
-            )
-            cols[1].metric(
-                "Timeline",
-                _recommendation_value(action, "timeline", "Not specified"),
-            )
-            cols[2].metric(
-                "Suggested Team",
-                _recommendation_value(action, "suggested_team", "Not specified"),
+            st.markdown(
+                "**Priority:** "
+                f"`{_recommendation_value(action, 'priority', 'Not specified')}`"
             )
             st.markdown("**Reason for recommendation**")
             st.write(_recommendation_value(action, "rationale", ""))
@@ -2108,10 +2066,10 @@ def _render_strategic_action_plan(recommendations):
 
 
 def _render_final_decision(recommendations):
-    st.title("Final Decision & Governance")
+    st.title("Final Decision")
     st.caption(
-        "Consolidated assessment and information for technical, patent/legal, "
-        "and business governance review."
+        "Consolidated assessment, outstanding uncertainties and recommended "
+        "next steps from the analyzed portfolio."
     )
 
     st.subheader("Overall Assessment")
@@ -2126,54 +2084,10 @@ def _render_final_decision(recommendations):
         for item in uncertainties:
             st.markdown(f"- {item}")
     else:
-        st.success("No unresolved uncertainties were explicitly returned by the AI. This does not replace independent verification.")
-
-    st.subheader("Governance Review")
-    st.caption(
-        "Complete these fields during human review. AI-generated recommendations "
-        "do not constitute legal clearance or commercialization approval."
-    )
-
-    governance_default = [
-        {
-            "Review Area": "Technical review",
-            "Responsible Team": "Engineering / R&D",
-            "Approval Status": "Pending",
-            "Reviewer": "",
-            "Review Date": "",
-        },
-        {
-            "Review Area": "Patent and legal review",
-            "Responsible Team": "Patent / Legal",
-            "Approval Status": "Pending",
-            "Reviewer": "",
-            "Review Date": "",
-        },
-        {
-            "Review Area": "Business review",
-            "Responsible Team": "Product / Business Strategy",
-            "Approval Status": "Pending",
-            "Reviewer": "",
-            "Review Date": "",
-        },
-    ]
-
-    if "ai_rec_governance_table" not in st.session_state:
-        st.session_state.ai_rec_governance_table = governance_default
-
-    st.session_state.ai_rec_governance_table = st.data_editor(
-        st.session_state.ai_rec_governance_table,
-        use_container_width=True,
-        hide_index=True,
-        num_rows="fixed",
-        column_config={
-            "Approval Status": st.column_config.SelectboxColumn(
-                options=["Pending", "In Review", "Approved", "Requires Action"],
-                required=True,
-            ),
-        },
-        key="ai_rec_governance_editor",
-    )
+        st.success(
+            "No unresolved uncertainties were explicitly returned by the AI. "
+            "This does not replace independent verification."
+        )
 
     st.warning(
         "The AI output is a technical portfolio screening aid. Final FTO and "
@@ -2198,8 +2112,8 @@ AI_REC_SECTIONS = [
     ("STRATEGIC INSIGHTS", "Portfolio Insights",
      "Look for recurring technical approaches rather than raw patent counts."),
     ("DECISION & REPORTING", "Strategic Action Plan",
-     "Priority says how important an action is; timeline says when to do it."),
-    ("DECISION & REPORTING", "Final Decision & Governance",
+     "Actions are grouped by priority so the most important work is clear."),
+    ("DECISION & REPORTING", "Final Decision",
      "This is a screening aid and is not legal clearance or an FTO opinion."),
 ]
 
@@ -2288,6 +2202,7 @@ section.main .block-container {
 .st-key-ai_rec_navbox {
     background:#FFFFFF; border:1px solid #E2E5E9; border-radius:12px;
     padding:0.7rem 0.7rem 0.8rem 0.7rem; gap:0.3rem !important;
+    min-height: calc(100vh - 7rem);
 }
 .st-key-ai_rec_navbox [data-testid="stVerticalBlock"] { gap:0.3rem !important; }
 .st-key-ai_rec_navbox button {
@@ -2302,7 +2217,7 @@ section.main .block-container {
 [class*="st-key-ai_rec_nav_"] button p { text-align:left !important; }
 .ai-nav-title {
     font-weight:800; color:#10243c; font-size:0.8rem;
-    letter-spacing:.05em; padding:4px 0 0 2px;
+    letter-spacing:.05em; padding:10px 0 0 2px;
 }
 .ai-nav-head {
     font-weight:700; color:#F4512A; font-size:0.66rem;
@@ -2316,7 +2231,7 @@ section.main .block-container {
     width:100% !important; justify-content:flex-start !important;
     text-align:left !important;
 }
-.st-key-ai_rec_regen { margin-top:10px; }
+.st-key-ai_rec_regen { margin-top:auto; padding-top:10px; }
 
 /* compact prev/next buttons */
 .st-key-ai_rec_prev button, .st-key-ai_rec_next button {
@@ -2359,11 +2274,12 @@ def render_ai_recommendations_page(
     _seen = None
     for _i, (_cat, _n, _k) in enumerate(AI_REC_SECTIONS):
         if _cat != _seen:
+            _top_pad = 20 if _i == 0 else 8
             _label_css.append(
                 f'.st-key-ai_rec_nav_{_i}::before {{'
                 f'content:"{_cat}"; display:block; font-weight:700; '
                 f'font-size:0.66rem; letter-spacing:.07em; color:#F4512A; '
-                f'padding:8px 0 4px 2px; line-height:1.2;}}'
+                f'padding:{_top_pad}px 0 4px 2px; line-height:1.2;}}'
             )
             _seen = _cat
     st.markdown(
