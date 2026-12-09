@@ -1,4 +1,4 @@
-streamlit
+
 openai
 langchain
 langchain-openai
@@ -11,6 +11,6 @@ huggingface_hub
 grandalf
 scikit-learn
 python-docx
-
+streamlit>=1.40.0
 matplotlib
 
