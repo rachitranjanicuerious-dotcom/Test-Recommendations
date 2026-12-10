@@ -1521,6 +1521,21 @@ def _render_publication_list(publications):
         st.caption("Supporting publications: Not specified in the available evidence.")
 
 
+def _render_notice(text):
+    """
+    Notice box with its own explicit colors, so the text is readable in
+    both light and dark Streamlit themes (st.warning inherits a dark
+    background in dark theme, which hides the dark text).
+    """
+    st.markdown(
+        f"<div style='background:#FFF4D6; border:1px solid #F4D58D; "
+        f"border-left:5px solid #F5A623; border-radius:8px; "
+        f"padding:12px 16px; color:#4a3b00; font-size:0.92rem;'>"
+        f"{text}</div>",
+        unsafe_allow_html=True,
+    )
+
+
 def _render_recommendation_card(title, body, priority=None, publications=None):
     """Consistent card layout for evidence-backed recommendations."""
     with st.container(border=True):
@@ -1612,34 +1627,38 @@ def _render_executive_summary(
             f"{percentages.get(rating, 0):.1f}%",
         )
 
+    CARD_HEIGHT = 430  # same height for chart box and findings box
+
     left, right = st.columns([1, 1.2])
 
     with left:
         st.subheader("Patent Relevance Distribution")
-        pairs = [
-            (rating, counts.get(rating, 0))
-            for rating in ["H", "M+", "L", "NR"]
-            if counts.get(rating, 0) > 0
-        ]
-        if pairs:
-            fig, ax = plt.subplots(figsize=(5, 4))
-            ax.pie(
-                [value for _, value in pairs],
-                labels=[rating for rating, _ in pairs],
-                autopct="%1.1f%%",
-                startangle=90,
-                pctdistance=0.78,
-                wedgeprops={"width": 0.38, "edgecolor": "white"},
-            )
-            fig.tight_layout()
-            st.pyplot(fig, use_container_width=True)
-            plt.close(fig)
-        else:
-            st.info("No patent data available.")
+        with st.container(border=True, height=CARD_HEIGHT):
+            pairs = [
+                (rating, counts.get(rating, 0))
+                for rating in ["H", "M+", "L", "NR"]
+                if counts.get(rating, 0) > 0
+            ]
+            if pairs:
+                fig, ax = plt.subplots(figsize=(4.6, 3.9))
+                ax.pie(
+                    [value for _, value in pairs],
+                    labels=[rating for rating, _ in pairs],
+                    autopct="%1.1f%%",
+                    startangle=90,
+                    pctdistance=0.78,
+                    wedgeprops={"width": 0.38, "edgecolor": "white"},
+                )
+                fig.tight_layout()
+                # native size, so it fits inside the fixed-height box
+                st.pyplot(fig, use_container_width=False)
+                plt.close(fig)
+            else:
+                st.info("No patent data available.")
 
     with right:
         st.subheader("Key Executive Findings")
-        with st.container(border=True):
+        with st.container(border=True, height=CARD_HEIGHT):
             st.write(recommendations.executive_summary)
 
     st.subheader("Top Recommended Actions")
@@ -1807,50 +1826,6 @@ def _render_critical_features(recommendations):
     ):
         col.metric(priority, priority_counts[priority])
 
-    matrix_items = [
-        item for item in sorted_items
-        if (
-            _recommendation_value(item, "technical_importance_score", 0) > 0
-            and _recommendation_value(item, "evidence_strength_score", 0) > 0
-        )
-    ]
-
-    st.subheader("Technical Importance vs. Evidence Strength")
-    if matrix_items:
-        fig, ax = plt.subplots(figsize=(8, 4.8))
-        x_values = [
-            _recommendation_value(item, "technical_importance_score", 0)
-            for item in matrix_items
-        ]
-        y_values = [
-            _recommendation_value(item, "evidence_strength_score", 0)
-            for item in matrix_items
-        ]
-        ax.scatter(x_values, y_values, s=90)
-        for item, x_value, y_value in zip(matrix_items, x_values, y_values):
-            ax.annotate(
-                _recommendation_value(item, "product_feature", "")[:28],
-                (x_value, y_value),
-                xytext=(5, 5),
-                textcoords="offset points",
-                fontsize=8,
-            )
-        ax.set_xlim(0.5, 5.5)
-        ax.set_ylim(0.5, 5.5)
-        ax.set_xticks(range(1, 6))
-        ax.set_yticks(range(1, 6))
-        ax.set_xlabel("Technical Importance (1–5)")
-        ax.set_ylabel("Evidence Strength (1–5)")
-        ax.grid(alpha=0.25)
-        fig.tight_layout()
-        st.pyplot(fig, use_container_width=True)
-        plt.close(fig)
-    else:
-        st.info(
-            "The priority matrix is not displayed because the available "
-            "evidence did not support numeric scores for the feature axes."
-        )
-
     st.subheader("Ranked Product Features")
     for item in sorted_items:
         _render_recommendation_card(
@@ -1875,7 +1850,7 @@ def _render_design_alternatives(recommendations):
         st.info("No evidence-supported design alternatives were identified.")
         return
 
-    st.warning(
+    _render_notice(
         "These are potential engineering directions for evaluation. They are "
         "not confirmed design-arounds and do not establish non-infringement or FTO."
     )
@@ -2089,7 +2064,7 @@ def _render_final_decision(recommendations):
             "This does not replace independent verification."
         )
 
-    st.warning(
+    _render_notice(
         "The AI output is a technical portfolio screening aid. Final FTO and "
         "commercialization decisions require appropriate claim, jurisdiction, "
         "legal-status, product-implementation, and legal review."
@@ -2174,11 +2149,16 @@ div[data-testid="stMetricDelta"] p {
     color:#F4512A !important;
 }
 
-/* alert boxes (warning/info/success): readable text */
+/* alert boxes: light background so the dark text is always readable */
+div[data-testid="stAlert"],
+div[data-testid="stAlert"] > div {
+    background-color: #FFF4D6 !important;
+    border: 1px solid #F4D58D !important;
+}
 div[data-testid="stAlert"] p,
 div[data-testid="stAlert"] li,
 div[data-testid="stAlert"] [data-testid="stMarkdownContainer"] * {
-    color:#1f2937 !important;
+    color: #1f2937 !important;
 }
 
 /* section navigation: inactive = white, active = orange */
