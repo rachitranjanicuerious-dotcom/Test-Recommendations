@@ -1530,7 +1530,8 @@ def _render_notice(text):
     st.markdown(
         f"<div style='background:#FFF4D6; border:1px solid #F4D58D; "
         f"border-left:5px solid #F5A623; border-radius:8px; "
-        f"padding:12px 16px; color:#4a3b00; font-size:0.92rem;'>"
+        f"padding:12px 16px; margin:12px 0 24px 0; "
+        f"color:#4a3b00; font-size:0.92rem;'>"
         f"{text}</div>",
         unsafe_allow_html=True,
     )
@@ -1627,7 +1628,12 @@ def _render_executive_summary(
             f"{percentages.get(rating, 0):.1f}%",
         )
 
-    CARD_HEIGHT = 430  # same height for chart box and findings box
+    # The findings box is sized to fit its text (no scrolling); the donut
+    # chart is then drawn to exactly the same height.
+    summary_text = recommendations.executive_summary or ""
+    est_lines = max(1, -(-len(summary_text) // 78))  # ceil(len / chars per line)
+    CARD_HEIGHT = max(320, est_lines * 32 + 56)
+    chart_height_in = (CARD_HEIGHT - 40) / 100  # figure is rendered at 100 dpi
 
     left, right = st.columns([1, 1.2])
 
@@ -1640,7 +1646,7 @@ def _render_executive_summary(
                 if counts.get(rating, 0) > 0
             ]
             if pairs:
-                fig, ax = plt.subplots(figsize=(4.6, 3.9))
+                fig, ax = plt.subplots(figsize=(5.2, chart_height_in))
                 ax.pie(
                     [value for _, value in pairs],
                     labels=[rating for rating, _ in pairs],
