@@ -269,6 +269,7 @@ def input_info():
         Expected fields include :
         <b>Publication Number</b>,
         <b>Title</b>,
+        <b>Family Members</b>,
         <b>Abstract</b>,
         <b>Independent Claims</b> and
         <b>All Claims</b>.

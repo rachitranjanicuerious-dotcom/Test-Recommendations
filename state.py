@@ -5,12 +5,13 @@ class RelevanceState(TypedDict) :
     # product description
     product_description : str
 
-    # input from thr excel sheet rows
+    # input from the excel sheet rows
     publication_number  : str
     title   : str
     abstract  : str
     independent_claims : str
     all_claims    : str
+    family_members : str 
 
     # Extracted primary and secondary features
     primary_product_features : list[str]

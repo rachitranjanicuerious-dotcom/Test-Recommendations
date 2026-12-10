@@ -24,6 +24,7 @@ TITLE_COL = "Title"
 ABSTRACT_COL = "Abstract"
 DESCRIPTION_COL = "Description"
 CLAIMS_COL = "All Claims"
+FAMILY_MEMBERS_COL = "Family Members"
 EMBEDDING_MODEL = "text-embedding-3-small"
 
 # Added for sending result to relevance iq
@@ -43,6 +44,10 @@ COLUMN_ALIASES = {
     ],
 
     TITLE_COL: ["title", "patent title", "Title" , "invention title"],
+    FAMILY_MEMBERS_COL: [
+               "Family_Members" , "FAMILY_MEMBERS" , "FAMILY MEMBERS" , "Family Members"
+                
+            ],
     ABSTRACT_COL: ["abstract", "patent abstract" , "Abstract"],
     DESCRIPTION_COL: [
          "description", "Description" , "patent description", "detailed description",
@@ -155,7 +160,7 @@ def prepare_patents_dataframe(source_df: pd.DataFrame) -> pd.DataFrame:
             df[canonical] = df[source_column]
 
     for column in [
-        PUBLICATION_COL, TITLE_COL, ABSTRACT_COL, DESCRIPTION_COL, CLAIMS_COL, INDEPENDENT_CLAIMS_COL
+        PUBLICATION_COL, TITLE_COL, ABSTRACT_COL, DESCRIPTION_COL, CLAIMS_COL, INDEPENDENT_CLAIMS_COL, FAMILY_MEMBERS_COL
     ]:
         if column not in df.columns:
             df[column] = ""
@@ -405,13 +410,179 @@ def retrieve_patents(
 
 # Rename main to render_patent_retrieval
 def render_patent_retrieval() -> None:
-    st.title("Patent Search")
-    st.caption(
-        "Search the product description. This tool retrieves the relevant patent candidates corresponding to a product description"
-    )
-    st.divider()
+    # st.title("Patent Search")
+    # st.caption(
+    #     "Search the product description. This tool retrieves the relevant patent candidates corresponding to a product description"
+    # )
+    # st.divider()
 
-    
+    # ============================================================
+    # PAGE STYLING
+    # ============================================================
+
+    st.markdown("""
+    <style>
+
+    /* Main page title */
+    .patent-search-title {
+        color: #F4512A !important;
+        font-size: 42px;
+        font-weight: 750;
+        letter-spacing: -1px;
+        margin-bottom: 5px;
+    }
+
+    .patent-search-subtitle {
+        color: #64748B;
+        font-size: 15px;
+        margin-bottom: 28px;
+        line-height: 1.6;
+    }
+
+    /* Section headings */
+    .patent-section-title {
+        color: #071426;
+        font-size: 19px;
+        font-weight: 700;
+        margin-bottom: 10px;
+    }
+
+    /* Information panel */
+    .patent-info-box {
+        background: #FFFFFF;
+        border: 1px solid #E1E5EB;
+        border-left: 4px solid #F4512A;
+        border-radius: 9px;
+        padding: 17px 20px;
+        color: #334155;
+        font-size: 14px;
+        line-height: 1.8;
+        min-height: 90px;
+    }
+
+    .patent-info-box strong {
+        color: #071426;
+    }
+
+    /* Input labels */
+    .stTextArea label,
+    .stFileUploader label {
+        color: #071426 !important;
+        font-weight: 650 !important;
+        font-size: 14px !important;
+    }
+
+    /* Text area */
+    .stTextArea textarea {
+        background-color: #FFFFFF !important;
+        color: #071426 !important;
+        border: 1px solid #CBD5E1 !important;
+        border-radius: 8px !important;
+        font-size: 14px !important;
+    }
+
+    .stTextArea textarea:focus {
+        border: 1px solid #F4512A !important;
+        box-shadow: 0 0 0 1px #F4512A !important;
+    }
+
+    /* File uploader */
+    [data-testid="stFileUploader"] {
+        background: #FFFFFF;
+        border: 1px dashed #CBD5E1;
+        border-radius: 9px;
+        padding: 12px;
+    }
+
+    /* Primary buttons */
+    .stButton button[kind="primary"],
+    .stFormSubmitButton button[kind="primary"] {
+        background-color: #F4512A !important;
+        color: #FFFFFF !important;
+        border: 1px solid #F4512A !important;
+        border-radius: 7px !important;
+        font-weight: 650 !important;
+        transition: all 0.2s ease;
+    }
+
+    .stButton button[kind="primary"]:hover,
+    .stFormSubmitButton button[kind="primary"]:hover {
+        background-color: #D9401C !important;
+        border-color: #D9401C !important;
+    }
+
+    /* Secondary buttons */
+    .stDownloadButton button {
+        border-radius: 7px !important;
+        font-weight: 600 !important;
+        border-color: #CBD5E1 !important;
+    }
+
+    /* Metrics */
+    [data-testid="stMetric"] {
+        background: #FFFFFF;
+        border: 1px solid #E2E8F0;
+        border-radius: 9px;
+        padding: 14px 16px;
+    }
+
+    [data-testid="stMetricLabel"] {
+        color: #64748B !important;
+    }
+
+    [data-testid="stMetricValue"] {
+        color: #071426 !important;
+        font-weight: 700 !important;
+    }
+
+    /* Dataframe */
+    [data-testid="stDataFrame"] {
+        border: 1px solid #E2E8F0;
+        border-radius: 8px;
+    }
+
+    /* Dividers */
+    hr {
+        border-color: #E2E8F0 !important;
+    }
+
+        /* Align form contents with the Patent Search heading */
+    div[data-testid="stForm"] {
+        padding-left: 0 !important;
+        padding-right: 0 !important;
+        border: none !important;
+    }
+
+    /* Ensure Product Description and upload sections share alignment */
+    div[data-testid="stForm"] > div {
+        padding-left: 0 !important;
+        padding-right: 0 !important;
+    }
+
+    </style>
+    """, unsafe_allow_html=True)
+
+
+    # ============================================================
+    # PAGE HEADER
+    # ============================================================
+
+    st.markdown(
+        '<div class="patent-search-title">Patent Search</div>',
+        unsafe_allow_html=True
+    )
+
+    st.markdown(
+        """
+        <div class="patent-search-subtitle">
+        Retrieve potentially relevant patent documents using
+        technical features and semantic similarity between the
+        product description and patent claims.
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
+
     # ============================================================
     # INFORMATION AND TEMPLATE DOWNLOAD
     # ============================================================
@@ -585,7 +756,7 @@ def render_patent_retrieval() -> None:
         else:
             preferred_columns = [
                 PUBLICATION_COL, TITLE_COL, ABSTRACT_COL, CLAIMS_COL,
-    INDEPENDENT_CLAIMS_COL, 
+    INDEPENDENT_CLAIMS_COL, FAMILY_MEMBERS_COL ,
                 "TF-IDF Similarity", "TF-IDF Rank",
                 "Semantic Similarity", "Semantic Rank", "Search Rank", "Search Score",
             ]
@@ -618,6 +789,8 @@ def render_patent_retrieval() -> None:
                     with st.expander(f"{publication_number} — {title}"):
                         st.markdown("**Abstract**")
                         st.write(row.get(ABSTRACT_COL, "") or "No abstract provided.")
+                        st.markdown("**Family_Members**")
+                        st.write(row.get(FAMILY_MEMBERS_COL, "") or "No Family Members provided.")
                         st.markdown("**Independent Claims Col**")
                         st.write(row.get(INDEPENDENT_CLAIMS_COL, "") or "No Independent Claims provided.")
                         # st.markdown("**Description**")

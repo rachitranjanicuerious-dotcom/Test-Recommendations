@@ -288,15 +288,6 @@ div[role="radiogroup"] label:hover {
     margin-top: 8px;
 }
 
-
-/* ========================================================
-   TEXT AREAS
-
-   IMPORTANT:
-   USER ENTERED TEXT = WHITE
-   BACKGROUND = DARK
-   ======================================================== */
-
 div[data-testid="stTextArea"] {
     width: 100%;
 }
@@ -693,4 +684,122 @@ header[data-testid="stHeader"] [data-testid="stToolbar"] {
 
 footer {
     visibility: hidden;
+}
+
+
+
+
+
+/* =====================================================
+   PATENT SEARCH - VISUAL THEME
+   Match RelevanceIQ Analysis styling
+   ===================================================== */
+
+/* Page background and typography */
+.stApp {
+    background-color: #F5F7FA !important;
+    font-family: "Inter", "Segoe UI", sans-serif !important;
+}
+
+/* Main page heading */
+.stMain h1 {
+    color: #F4512A !important;
+    font-size: 38px !important;
+    font-weight: 750 !important;
+    letter-spacing: -0.8px !important;
+}
+
+/* Section headings */
+.stMain h2,
+.stMain h3 {
+    color: #071426 !important;
+    font-weight: 700 !important;
+}
+
+/* Captions and supporting text */
+.stMain .stCaption,
+.stMain [data-testid="stCaptionContainer"] {
+    color: #64748B !important;
+    font-size: 14px !important;
+}
+
+/* Form labels */
+.stMain label {
+    color: #071426 !important;
+    font-weight: 600 !important;
+}
+
+/* Product description - retain dark navy appearance */
+.stMain textarea {
+    background-color: #19283B !important;
+    color: #FFFFFF !important;
+    border: 1px solid #263A52 !important;
+    border-radius: 7px !important;
+    font-size: 14px !important;
+    line-height: 1.7 !important;
+}
+
+.stMain textarea::placeholder {
+    color: #B8C5D6 !important;
+}
+
+/* Upload section */
+.stMain [data-testid="stFileUploader"] {
+    background: #FFFFFF !important;
+    border: 1px dashed #CBD5E1 !important;
+    border-radius: 9px !important;
+    padding: 12px !important;
+    color: #071426 !important;
+}
+
+/* Primary buttons */
+.stMain button[kind="primary"],
+.stMain button[kind="primaryFormSubmit"] {
+    background-color: #F4512A !important;
+    color: #FFFFFF !important;
+    border: 1px solid #F4512A !important;
+    border-radius: 7px !important;
+    font-weight: 650 !important;
+    transition: all 0.2s ease !important;
+}
+
+.stMain button[kind="primary"]:hover,
+.stMain button[kind="primaryFormSubmit"]:hover {
+    background-color: #D9401C !important;
+    border-color: #D9401C !important;
+}
+
+/* Secondary buttons */
+.stMain button[kind="secondary"] {
+    background: #FFFFFF !important;
+    color: #071426 !important;
+    border: 1px solid #CBD5E1 !important;
+    border-radius: 7px !important;
+    font-weight: 600 !important;
+}
+
+/* Information containers */
+.stMain [data-testid="stAlert"] {
+    border-radius: 8px !important;
+}
+
+/* Dataframes */
+.stMain [data-testid="stDataFrame"] {
+    border: 1px solid #E2E8F0 !important;
+    border-radius: 8px !important;
+}
+
+/* Expanders */
+.stMain [data-testid="stExpander"] {
+    background: #FFFFFF !important;
+    border: 1px solid #E2E8F0 !important;
+    border-radius: 8px !important;
+}
+
+/* Metrics */
+.stMain [data-testid="stMetric"] {
+    background: #FFFFFF !important;
+    border: 1px solid #E2E8F0 !important;
+    border-radius: 8px !important;
+    padding: 15px !important;
 }
