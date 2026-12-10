@@ -48,6 +48,7 @@ def create_table():
             abstract TEXT,
             independent_claims TEXT,
             all_claims TEXT,
+            
 
             product_description TEXT,
             relevance_framework TEXT,

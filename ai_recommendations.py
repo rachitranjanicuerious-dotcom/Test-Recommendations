@@ -15,7 +15,7 @@ from langchain_core.messages import (
     HumanMessage,
     SystemMessage
 )
-
+import pandas as pd
 from langchain_core.output_parsers import PydanticOutputParser
 from docx import Document
 from docx.shared import (
@@ -36,7 +36,6 @@ import textwrap
 import difflib
 from llm import llm
 
-
 class FeatureRecommendation(BaseModel):
     product_feature: str
     priority: Literal["Highest", "High", "Moderate", "Lower"]
@@ -45,7 +44,6 @@ class FeatureRecommendation(BaseModel):
     technical_importance_score: int = Field(default=0, ge=0, le=5)
     evidence_strength_score: int = Field(default=0, ge=0, le=5)
 
-
 class DesignAlternative(BaseModel):
     existing_approach: str
     patent_limitations: str
@@ -53,13 +51,11 @@ class DesignAlternative(BaseModel):
     technical_rationale: str
     supporting_publication_numbers: list[str]
 
-
 class PortfolioInsight(BaseModel):
     title: str
     observation: str
     technical_significance: str
     supporting_publication_numbers: list[str]
-
 
 class StrategicAction(BaseModel):
     action: str
@@ -71,6 +67,16 @@ class StrategicAction(BaseModel):
     expected_outcome: str
     suggested_team: str
 
+class JurisdictionInsight(BaseModel):
+    jurisdiction: str
+    country_code: str
+    high_concern_patents: int
+    lower_concern_patents: int
+    total_patents: int
+    high_concern_publication_numbers: list[str]
+    lower_concern_publication_numbers: list[str]
+    analysis: str
+    recommended_action: str    
 
 class AIRecommendationsOutput(BaseModel):
     executive_summary: str
@@ -80,6 +86,7 @@ class AIRecommendationsOutput(BaseModel):
     strategic_actions: list[StrategicAction]
     final_assessment: str
     unresolved_uncertainties: list[str]
+    jurisdiction_insights: list[JurisdictionInsight]
 
 
 ai_recommendations_parser = PydanticOutputParser(
@@ -87,7 +94,6 @@ ai_recommendations_parser = PydanticOutputParser(
 )
 
 # ----------------- schemas for feature consolidation ------------------
-
 
 class CanonicalFeatures(BaseModel):
     features: list[str]
@@ -114,13 +120,48 @@ OTHER_FEATURE_LABEL = "Other"
 
 def _get_value(record, key, default=None):
     """
-    Safely retrieve values from dictionaries or Pydantic objects.
+    Safely retrieve values from dictionaries, pandas-like rows and objects.
+
+    Field names are matched case-insensitively and tolerate differences
+    such as "Family Members", "FAMILY MEMBERS" and "family_members".
     """
+    if record is None:
+        return default
 
     if isinstance(record, dict):
-        return record.get(key, default)
+        if key in record:
+            return record.get(key, default)
+        items = record.items()
+    elif callable(getattr(record, "get", None)):
+        try:
+            exact_value = record.get(key, default)
+            if exact_value is not default:
+                return exact_value
+            items = record.items()
+        except Exception:
+            items = []
+    else:
+        exact_value = getattr(record, key, default)
+        if exact_value is not default:
+            return exact_value
+        items = getattr(record, "__dict__", {}).items()
 
-    return getattr(record, key, default)
+    def normalize_field_name(value):
+        return re.sub(r"[^a-z0-9]", "", str(value).lower())
+
+    target = normalize_field_name(key)
+    for existing_key, value in items:
+        if normalize_field_name(existing_key) == target:
+            return value
+
+    for attribute_name in dir(record):
+        if normalize_field_name(attribute_name) == target:
+            try:
+                return getattr(record, attribute_name)
+            except Exception:
+                pass
+
+    return default
 
 
 # ============================================================
@@ -885,6 +926,255 @@ def calculate_patent_analytics(
     }
 
 
+
+
+# ============================================================
+# JURISDICTION ANALYTICS
+# ============================================================
+
+JURISDICTION_NAMES = {
+    "US": "United States",
+    "IN": "India",
+    "EP": "European Patent Office",
+    "WO": "WIPO / International PCT",
+    "CN": "China",
+    "JP": "Japan",
+    "KR": "South Korea",
+    "GB": "United Kingdom",
+    "DE": "Germany",
+    "FR": "France",
+    "CA": "Canada",
+    "AU": "Australia",
+    "BR": "Brazil",
+    "MX": "Mexico",
+    "RU": "Russia",
+    "SG": "Singapore",
+    "TW": "Taiwan",
+    "HK": "Hong Kong",
+    "IL": "Israel",
+    "NZ": "New Zealand",
+    "ES": "Spain",
+    "IT": "Italy",
+    "NL": "Netherlands",
+    "SE": "Sweden",
+    "CH": "Switzerland",
+    "LU": "Luxembourg",
+    "AT": "Austria",
+    "DK": "Denmark",
+    "FI": "Finland",
+    "NO": "Norway",
+    "PL": "Poland",
+    "BE": "Belgium",
+    "IE": "Ireland",
+    "ZA": "South Africa",
+    "AE": "United Arab Emirates",
+    "TH": "Thailand",
+    "MY": "Malaysia",
+    "ID": "Indonesia",
+    "PH": "Philippines",
+    "VN": "Vietnam",
+    "TR": "Turkey",
+    "AR": "Argentina",
+    "CL": "Chile",
+    "CO": "Colombia",
+    "EG": "Egypt",
+    "UA": "Ukraine",
+    "EA": "Eurasian Patent Organization",
+    "AP": "African Regional Intellectual Property Organization",
+    "OA": "African Intellectual Property Organization",
+}
+
+
+def _get_patent_field(record, field, default=None):
+    """
+    Read a patent field from dictionaries, pandas-like rows or objects.
+
+    Matching ignores case, spaces, underscores and punctuation. This makes
+    the Family Members lookup work with common Excel/import column variants.
+    """
+    return _get_value(record, field, default)
+
+
+def extract_family_members(value):
+    """
+    Extract distinct patent publication identifiers from Family Members.
+
+    Supports single/multiple identifiers, comma/semicolon/pipe separated
+    strings, multiline strings, lists, tuples, sets and common formatted
+    identifiers such as "US 2023/0012345 A1" or "EP-1234567-A1".
+    """
+    if value is None:
+        return []
+
+    try:
+        if not isinstance(value, (list, tuple, set, dict)) and pd.isna(value):
+            return []
+    except (TypeError, ValueError):
+        pass
+
+    if isinstance(value, dict):
+        raw_text = "\n".join(str(item) for item in value.values())
+    elif isinstance(value, (list, tuple, set)):
+        raw_text = "\n".join(str(item) for item in value)
+    else:
+        raw_text = str(value)
+
+    raw_text = raw_text.upper()
+
+    pattern = (
+        r"(?<![A-Z0-9])"
+        r"([A-Z]{2})\s*[-/]?\s*"
+        r"(\d{4,}(?:[-/]\d{2,})*)"
+        r"(?:\s*[-/]?\s*([A-Z]{1,3}\d?))?"
+        r"(?![A-Z0-9])"
+    )
+
+    matches = re.findall(pattern, raw_text)
+    publications = []
+    seen = set()
+
+    for authority, number, kind_code in matches:
+        publication = (
+            authority
+            + re.sub(r"[-/\s]", "", number)
+            + (kind_code or "")
+        )
+        if publication not in seen:
+            publications.append(publication)
+            seen.add(publication)
+
+    return publications
+
+
+def get_jurisdiction_code(publication_number):
+    """Extract the two-letter publication authority/jurisdiction code."""
+    if publication_number is None:
+        return None
+
+    try:
+        if pd.isna(publication_number):
+            return None
+    except (TypeError, ValueError):
+        pass
+
+    text = str(publication_number).strip().upper()
+    match = re.match(r"^([A-Z]{2})\s*[-/]?\s*\d", text)
+    return match.group(1) if match else None
+
+
+def calculate_jurisdiction_analytics(patent_results):
+    """
+    Calculate jurisdiction-level screening counts using Family Members.
+
+    Each analyzed source publication is counted once per jurisdiction.
+    The source publication itself is always included, so its authority can
+    still be displayed when Family Members is blank or missing.
+
+    H/M+ = higher screening concern; L/NR = lower screening concern.
+    These are screening categories, not legal-risk conclusions.
+    """
+    jurisdiction_records = {}
+    processed_publications = set()
+
+    for patent in patent_results or []:
+        publication_number = str(
+            _get_patent_field(patent, "publication_number", "") or ""
+        ).strip().upper()
+
+        if not publication_number:
+            continue
+
+        relevance = str(
+            _get_patent_field(patent, "relevance", "") or ""
+        ).strip().upper()
+
+        if relevance not in {"H", "M+", "L", "NR"}:
+            continue
+
+        if publication_number in processed_publications:
+            continue
+        processed_publications.add(publication_number)
+
+        # Case-insensitive lookup accepts Family Members, FAMILY MEMBERS,
+        # Family members, family_members, and family-members.
+        family_members = _get_patent_field(
+            patent,
+            "Family Members",
+            ""
+        )
+        family_publications = extract_family_members(family_members)
+
+        # Include the analyzed source publication even if the family field
+        # is missing or empty.
+        source_publication = re.sub(r"[\s/-]", "", publication_number)
+        if source_publication not in family_publications:
+            family_publications.append(source_publication)
+
+        jurisdiction_codes = {
+            get_jurisdiction_code(member)
+            for member in family_publications
+        }
+        jurisdiction_codes.discard(None)
+
+        for code in jurisdiction_codes:
+            if code not in jurisdiction_records:
+                jurisdiction_records[code] = {
+                    "high": set(),
+                    "lower": set(),
+                    "family_publications": set(),
+                }
+
+            jurisdiction_records[code]["family_publications"].update(
+                family_publications
+            )
+
+            if relevance in {"H", "M+"}:
+                jurisdiction_records[code]["high"].add(publication_number)
+            else:
+                jurisdiction_records[code]["lower"].add(publication_number)
+
+    jurisdiction_analytics = []
+
+    for code, data in jurisdiction_records.items():
+        high_publications = sorted(data["high"])
+        lower_publications = sorted(data["lower"])
+        total_publications = len(data["high"] | data["lower"])
+
+        jurisdiction_analytics.append({
+            "jurisdiction": JURISDICTION_NAMES.get(code, code),
+            "country_code": code,
+            "high_concern_patents": len(high_publications),
+            "lower_concern_patents": len(lower_publications),
+            "total_patents": total_publications,
+            "high_concern_publication_numbers": high_publications,
+            "lower_concern_publication_numbers": lower_publications,
+            "family_publication_numbers": sorted(
+                data["family_publications"]
+            ),
+        })
+
+    jurisdiction_analytics.sort(
+        key=lambda item: (
+            item["high_concern_patents"],
+            item["total_patents"]
+        ),
+        reverse=True
+    )
+
+    return {
+        "jurisdiction_analytics": jurisdiction_analytics,
+        "total_jurisdictions": len(jurisdiction_analytics),
+        "jurisdictions_with_high_concern": sum(
+            1 for item in jurisdiction_analytics
+            if item["high_concern_patents"] > 0
+        ),
+        "jurisdictions_with_lower_concern": sum(
+            1 for item in jurisdiction_analytics
+            if item["lower_concern_patents"] > 0
+        ),
+    }
+
+
 # ============================================================
 # 6.10 GENERATE AI GENERATED RECOMMENDATIONS USING LLM
 # ============================================================
@@ -893,11 +1183,15 @@ def generate_ai_recommendations(
     patent_results,
     product_description
 ):
-    """Generate AI recommendations matching the current seven-section structure."""
+    """Generate AI recommendations for the current eight-section structure."""
 
     analytics = calculate_patent_analytics(
         patent_results,
         product_description=product_description
+    )
+
+    jurisdiction_analytics = calculate_jurisdiction_analytics(
+        patent_results
     )
 
     if analytics["total_patents"] == 0:
@@ -937,6 +1231,22 @@ def generate_ai_recommendations(
             "comparison_evidence": comparison_evidence
         })
 
+    # Build this once after all patent records have been summarized.
+    jurisdiction_summary = [
+        {
+            "jurisdiction": item["jurisdiction"],
+            "country_code": item["country_code"],
+            "high_concern_patents": item["high_concern_patents"],
+            "lower_concern_patents": item["lower_concern_patents"],
+            "total_patents": item["total_patents"],
+            "high_concern_publication_numbers":
+                item["high_concern_publication_numbers"],
+            "lower_concern_publication_numbers":
+                item["lower_concern_publication_numbers"],
+        }
+        for item in jurisdiction_analytics["jurisdiction_analytics"]
+    ]
+
     recommendation_prompt = f"""
 You are a senior patent portfolio analyst preparing technical and strategic
 recommendations for RelevanceIQ. Use only the supplied product description,
@@ -959,8 +1269,30 @@ FEATURE-WISE PATENT LANDSCAPE
 FINAL HUMAN-REVIEWED PATENT RESULTS AND EVIDENCE
 {json.dumps(patent_summary, indent=2)}
 
+JURISDICTION-WISE PATENT FAMILY ANALYSIS
+{json.dumps(jurisdiction_summary, indent=2)}
+
+The jurisdiction data is derived from the Family Members field.
+
+Interpretation rules:
+- H and M+ represent higher screening concern.
+- L and NR represent lower screening concern.
+- Each analyzed source publication is counted only once per jurisdiction.
+- Do not count individual family-member publication numbers as separate
+  analyzed patents.
+- Use the supplied jurisdiction and publication information only.
+- WO represents an international PCT publication authority; it does not
+  establish national patent protection in every country.
+- EP represents a regional patent system; do not treat it as proof of
+  separate granted or enforceable rights in every European country.
+- Family membership does not establish that a patent is granted, active,
+  enforceable, or in force.
+- Do not infer infringement, legal risk, or FTO from jurisdiction counts.
+- If the data does not support a meaningful observation, return an empty
+  jurisdiction_insights list.
+
 REQUIRED OUTPUT STRUCTURE
-Generate content for exactly these seven subsections. Do not create separate
+Generate content for exactly these eight subsections. Do not create separate
 sections for additional investigation, lower-priority portfolio review areas,
 or generic AI recommendations.
 
@@ -1013,7 +1345,29 @@ or generic AI recommendations.
 - Do not infer competitor market share, patent ownership trends, or emerging
   technologies unless the supplied data supports them.
 
-6. STRATEGIC ACTION PLAN
+ 6. JURISDICTION INSIGHTS
+- jurisdiction_insights: provide evidence-based observations for jurisdictions
+  represented in the supplied Family Members data.
+- Each item must include jurisdiction, country_code, high_concern_patents,
+  lower_concern_patents, total_patents,
+  high_concern_publication_numbers, lower_concern_publication_numbers,
+  analysis, and recommended_action.
+- Use the supplied jurisdiction summary counts. Do not invent or recalculate
+  counts from the individual family-member publication numbers.
+- Explain the distribution of H/M+ and L/NR analyzed publications across
+  jurisdictions where meaningful.
+- Identify jurisdictions with higher screening concentration only when
+  supported by the data.
+- Recommended actions may include further claim review, legal-status
+  verification, national-phase verification, or jurisdiction-specific review.
+- Do not describe family members as granted, active, enforceable, or in force
+  unless those facts are independently established by the supplied inputs.
+- Do not imply that a WO or EP publication automatically establishes
+  enforceable rights in every national jurisdiction.
+- Return an empty list if the available data does not support a meaningful
+  jurisdiction-level observation.
+
+7. STRATEGIC ACTION PLAN
 - strategic_actions: provide practical actions based on the preceding findings.
 - Each item must include action, priority (High/Medium/Low), timeline
   (Immediate/Short-term/Medium-term), rationale, associated_features,
@@ -1024,7 +1378,7 @@ or generic AI recommendations.
   Business Strategy. Do not invent named individuals or dates.
 - Consolidate duplicate actions addressing the same underlying issue.
 
-7. FINAL DECISION & GOVERNANCE
+8. FINAL DECISION & GOVERNANCE
 - final_assessment: summarize the overall screening position, the main
   considerations, and the next decision steps. Do not provide legal clearance.
 - unresolved_uncertainties: list material technical, claim, jurisdiction,
@@ -1077,6 +1431,20 @@ Return valid JSON only and follow this schema exactly:
         print(e)
         print(response.content)
         raise
+
+    # Attach calculated jurisdiction data for the dashboard and DOCX report.
+    analytics["jurisdiction_analytics"] = (
+        jurisdiction_analytics["jurisdiction_analytics"]
+    )
+    analytics["total_jurisdictions"] = (
+        jurisdiction_analytics["total_jurisdictions"]
+    )
+    analytics["jurisdictions_with_high_concern"] = (
+        jurisdiction_analytics["jurisdictions_with_high_concern"]
+    )
+    analytics["jurisdictions_with_lower_concern"] = (
+        jurisdiction_analytics["jurisdictions_with_lower_concern"]
+    )
 
     return analytics, recommendations
 
@@ -1299,7 +1667,7 @@ def generate_ai_recommendations_report(
     analytics=None,
     recommendations=None
 ):
-    """Generate a DOCX report using the current seven-subsection structure."""
+    """Generate a DOCX report using the current eight-subsection structure."""
 
     if analytics is None or recommendations is None:
         analytics, recommendations = generate_ai_recommendations(
@@ -1436,6 +1804,94 @@ def generate_ai_recommendations_report(
             add_publications(item.supporting_publication_numbers)
     else:
         document.add_paragraph("No distinct portfolio-level insights were identified.")
+
+    document.add_heading("3.3 Jurisdiction Insights", level=2)
+
+    document.add_paragraph(
+        "This section summarizes the geographic distribution of analyzed "
+        "patent publications using the Family Members field. Counts represent "
+        "unique analyzed source publications associated with each jurisdiction, "
+        "rather than the number of individual family-member publication numbers."
+    )
+
+    jurisdiction_rows = []
+
+    for item in analytics.get("jurisdiction_analytics", []):
+
+        jurisdiction_rows.append([
+            item["jurisdiction"],
+            item["country_code"],
+            item["total_patents"],
+            item["high_concern_patents"],
+            item["lower_concern_patents"],
+        ])
+
+    if jurisdiction_rows:
+
+        _add_dataframe_style_table(
+            document,
+            [
+                "Jurisdiction",
+                "Code",
+                "Total",
+                "H / M+",
+                "L / NR",
+            ],
+            jurisdiction_rows
+        )
+
+    else:
+        document.add_paragraph(
+            "No jurisdiction information was available from the supplied "
+            "Family Members data."
+        )
+
+    document.add_heading("AI-Generated Jurisdiction Assessments", level=3)
+
+    jurisdiction_insights = _recommendation_list(
+        recommendations.jurisdiction_insights
+    )
+
+    if jurisdiction_insights:
+
+        for item in jurisdiction_insights:
+
+            document.add_heading(
+                f"{item.jurisdiction} ({item.country_code})",
+                level=3
+            )
+
+            document.add_paragraph(
+                f"H / M+ analyzed publications: {item.high_concern_patents}"
+            )
+
+            document.add_paragraph(
+                f"L / NR analyzed publications: {item.lower_concern_patents}"
+            )
+
+            document.add_paragraph(
+                f"Analysis: {item.analysis}"
+            )
+
+            document.add_paragraph(
+                f"Recommended action: {item.recommended_action}"
+            )
+
+            add_publications(
+                item.high_concern_publication_numbers
+                + item.lower_concern_publication_numbers
+            )
+
+    else:
+        document.add_paragraph(
+            "No separate AI-generated jurisdiction assessments were identified."
+        )
+
+    document.add_paragraph(
+        "Important: Family membership and publication in a jurisdiction "
+        "do not establish grant, current legal status, enforceability, or "
+        "freedom to operate in that jurisdiction."
+    )   
 
     # 4. Decision & Reporting
     document.add_heading("4. DECISION & REPORTING", level=1)
@@ -1969,8 +2425,220 @@ def _render_portfolio_insights(recommendations, analytics=None):
             publications=_recommendation_value(
                 item, "supporting_publication_numbers", []
             ),
+        ) 
+
+def _render_jurisdiction_insights(analytics, recommendations):
+    st.title("Jurisdiction Insights")
+    st.caption(
+        "Geographic distribution of analyzed patent publications based on "
+        "the Family Members data."
+    )
+
+    items = analytics.get("jurisdiction_analytics", [])
+
+    if not items:
+        st.info(
+            "No jurisdiction information could be extracted. "
+            "Check whether the patent records contain a populated "
+            "'Family Members' field."
+        )
+        return
+
+    total_jurisdictions = analytics.get(
+        "total_jurisdictions",
+        len(items)
+    )
+
+    high_jurisdictions = analytics.get(
+        "jurisdictions_with_high_concern",
+        0
+    )
+
+    lower_jurisdictions = analytics.get(
+        "jurisdictions_with_lower_concern",
+        0
+    )
+
+    st.subheader("Jurisdiction Overview")
+
+    metric_cols = st.columns(3)
+
+    metric_cols[0].metric(
+        "Jurisdictions Identified",
+        total_jurisdictions
+    )
+
+    metric_cols[1].metric(
+        "With H / M+ Publications",
+        high_jurisdictions
+    )
+
+    metric_cols[2].metric(
+        "With L / NR Publications",
+        lower_jurisdictions
+    )
+
+    _render_notice(
+        "These counts represent unique analyzed source publications "
+        "associated with each jurisdiction. They are technical screening "
+        "indicators, not findings of infringement or confirmation of "
+        "granted, active, or enforceable patent rights."
+    )
+
+    st.subheader("Patent Distribution by Jurisdiction")
+
+    chart_data = pd.DataFrame([
+        {
+            "Jurisdiction": item["jurisdiction"],
+            "H / M+": item["high_concern_patents"],
+            "L / NR": item["lower_concern_patents"],
+        }
+        for item in items
+    ])
+
+    chart_data = chart_data.set_index("Jurisdiction")
+
+    st.bar_chart(
+        chart_data,
+        horizontal=True,
+        color=["#F4512A", "#2474B5"],
+        stack=True,
+        use_container_width=True,
+    )
+
+    st.subheader("Jurisdiction-wise Summary")
+
+    st.dataframe(
+        [
+            {
+                "Jurisdiction": item["jurisdiction"],
+                "Code": item["country_code"],
+                "Total Publications": item["total_patents"],
+                "H / M+": item["high_concern_patents"],
+                "L / NR": item["lower_concern_patents"],
+            }
+            for item in items
+        ],
+        use_container_width=True,
+        hide_index=True,
+    )
+
+    st.subheader("Explore a Jurisdiction")
+
+    selected_code = st.selectbox(
+        "Select a jurisdiction",
+        options=[item["country_code"] for item in items],
+        format_func=lambda code: next(
+            (
+                f"{item['jurisdiction']} ({code})"
+                for item in items
+                if item["country_code"] == code
+            ),
+            code,
+        ),
+        key="ai_rec_selected_jurisdiction",
+    )
+
+    selected = next(
+        item for item in items
+        if item["country_code"] == selected_code
+    )
+
+    detail_cols = st.columns(3)
+
+    detail_cols[0].metric(
+        "Total Analyzed Publications",
+        selected["total_patents"]
+    )
+
+    detail_cols[1].metric(
+        "H / M+",
+        selected["high_concern_patents"]
+    )
+
+    detail_cols[2].metric(
+        "L / NR",
+        selected["lower_concern_patents"]
+    )
+
+    with st.container(border=True):
+        st.markdown(
+            f"**{selected['jurisdiction']} ({selected_code})**"
         )
 
+        high_publications = selected[
+            "high_concern_publication_numbers"
+        ]
+
+        lower_publications = selected[
+            "lower_concern_publication_numbers"
+        ]
+
+        high_col, lower_col = st.columns(2)
+
+        with high_col:
+            st.markdown("**H / M+ publications**")
+
+            if high_publications:
+                for publication in high_publications:
+                    st.write(f"- {publication}")
+            else:
+                st.caption("No H / M+ publications identified.")
+
+        with lower_col:
+            st.markdown("**L / NR publications**")
+
+            if lower_publications:
+                for publication in lower_publications:
+                    st.write(f"- {publication}")
+            else:
+                st.caption("No L / NR publications identified.")
+
+    # Display AI-generated observations for the selected jurisdiction.
+    ai_items = _recommendation_list(
+        recommendations.jurisdiction_insights
+    )
+
+    selected_insight = next(
+        (
+            item for item in ai_items
+            if _recommendation_value(
+                item, "country_code", ""
+            ) == selected_code
+        ),
+        None,
+    )
+
+    st.subheader("AI-Generated Jurisdiction Assessment")
+
+    if selected_insight:
+        with st.container(border=True):
+            st.markdown(
+                f"**{_recommendation_value(selected_insight, 'jurisdiction', selected['jurisdiction'])}**"
+            )
+
+            st.write(
+                _recommendation_value(
+                    selected_insight,
+                    "analysis",
+                    "No additional analysis provided.",
+                )
+            )
+
+            st.markdown("**Recommended Action**")
+
+            st.write(
+                _recommendation_value(
+                    selected_insight,
+                    "recommended_action",
+                    "No specific action provided.",
+                )
+            )
+    else:
+        st.info(
+            "No separate AI-generated observation was returned for "
+            "this jurisdiction."
+        )
 
 def _render_strategic_action_plan(recommendations):
     st.title("Strategic Action Plan")
@@ -2092,6 +2760,8 @@ AI_REC_SECTIONS = [
      "These are engineering directions to evaluate, not confirmed design-arounds."),
     ("STRATEGIC INSIGHTS", "Portfolio Insights",
      "Look for recurring technical approaches rather than raw patent counts."),
+     ("STRATEGIC INSIGHTS", "Jurisdiction Insights",
+     "Explore the geographic distribution of patent families and analyzed publications."),
     ("DECISION & REPORTING", "Strategic Action Plan",
      "Actions are grouped by priority so the most important work is clear."),
     ("DECISION & REPORTING", "Final Decision",
@@ -2104,6 +2774,7 @@ AI_REC_SHORT_LABELS = [
     "Critical Features",
     "Design Alternatives",
     "Portfolio Insights",
+    "Jurisdiction Insights",
     "Action Plan",
     "Final Decision",
 ]
@@ -2299,10 +2970,38 @@ def render_ai_recommendations_page(
         return
 
     # Generate once per source dataset; moving between sections reuses it.
+    # Include Family Members and assessment/evidence fields so edits to
+    # jurisdiction data cannot reuse a stale recommendations bundle.
+    signature_data = []
+
+    for record in results:
+        signature_data.append({
+            "publication_number": _get_value(
+                record, "publication_number", ""
+            ),
+            "relevance": _get_value(record, "relevance", ""),
+            "confidence": _get_value(record, "confidence", ""),
+            "rationale": _get_value(record, "rationale", ""),
+            "reasoning": _get_value(record, "reasoning", ""),
+            "family_members": _get_patent_field(
+                record, "Family Members", ""
+            ),
+            "comparison": _get_value(record, "comparison", []),
+        })
+
+    signature_payload = (
+        description
+        + "|"
+        + json.dumps(
+            signature_data,
+            sort_keys=True,
+            default=str,
+            ensure_ascii=True,
+        )
+    )
+
     signature = hashlib.sha256(
-        (description + "|" + "|".join(
-            str(_get_value(r, "publication_number", "")) for r in results
-        )).encode("utf-8")
+        signature_payload.encode("utf-8")
     ).hexdigest()
 
     bundle = st.session_state.get("ai_recommendations_bundle")
@@ -2421,11 +3120,18 @@ def render_ai_recommendations_page(
         )
 
         renderers = [
-            lambda: _render_executive_summary(analytics, recommendations, description),
+            lambda: _render_executive_summary(
+                analytics, recommendations, description
+            ),
             lambda: _render_feature_landscape(analytics),
             lambda: _render_critical_features(recommendations),
             lambda: _render_design_alternatives(recommendations),
-            lambda: _render_portfolio_insights(recommendations, analytics),
+            lambda: _render_portfolio_insights(
+                recommendations, analytics
+            ),
+            lambda: _render_jurisdiction_insights(
+                analytics, recommendations
+            ),
             lambda: _render_strategic_action_plan(recommendations),
             lambda: _render_final_decision(recommendations),
         ]
