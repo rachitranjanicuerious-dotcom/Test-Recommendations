@@ -15,6 +15,7 @@ from langchain_core.messages import (
     HumanMessage,
     SystemMessage
 )
+import plotly.express as px
 import pandas as pd
 from langchain_core.output_parsers import PydanticOutputParser
 from docx import Document
@@ -2427,6 +2428,57 @@ def _render_portfolio_insights(recommendations, analytics=None):
             ),
         ) 
 
+
+def _render_jurisdiction_heatmap(items):
+    """Heatmap of the Jurisdiction-wise Summary table."""
+    import plotly.graph_objects as go
+
+    labels = []
+    for item in items:
+        name = item["jurisdiction"]
+        code = item["country_code"]
+        labels.append(code if name == code else f"{name} ({code})")
+
+    columns = ["H / M+", "L / NR", "Total"]
+    values = [
+        [
+            item["high_concern_patents"],
+            item["lower_concern_patents"],
+            item["total_patents"],
+        ]
+        for item in items
+    ]
+
+    figure = go.Figure(
+        go.Heatmap(
+            z=values,
+            x=columns,
+            y=labels,
+            text=values,
+            texttemplate="%{text}",
+            textfont={"size": 14},
+            colorscale=[[0.0, "#FFF3EE"], [1.0, "#F4512A"]],
+            zmin=0,
+            xgap=3,
+            ygap=3,
+            colorbar={"title": "Publications"},
+            hovertemplate="%{y}<br>%{x}: %{z}<extra></extra>",
+        )
+    )
+
+    figure.update_layout(
+        height=max(280, 42 * len(labels) + 120),
+        margin={"l": 10, "r": 10, "t": 10, "b": 10},
+        paper_bgcolor="#FFFFFF",
+        plot_bgcolor="#FFFFFF",
+        font={"color": "#10243c"},
+        xaxis={"side": "top", "showgrid": False, "tickfont": {"size": 13}},
+        yaxis={"autorange": "reversed", "showgrid": False,
+               "tickfont": {"size": 13}},
+    )
+
+    st.plotly_chart(figure, use_container_width=True, theme=None)
+
 def _render_jurisdiction_insights(analytics, recommendations):
     st.title("Jurisdiction Insights")
     st.caption(
@@ -2507,6 +2559,7 @@ def _render_jurisdiction_insights(analytics, recommendations):
     )
 
     st.subheader("Jurisdiction-wise Summary")
+    _render_jurisdiction_heatmap(items)
 
     st.dataframe(
         [
@@ -2775,8 +2828,8 @@ AI_REC_SHORT_LABELS = [
     "Design Alternatives",
     "Portfolio Insights",
     "Jurisdiction Insights",
-    "Action Plan",
-    "Final Decision",
+    "Strategic Action Plan",
+    "Plan Ahead",
 ]
 
 AI_REC_CSS = """
@@ -3055,7 +3108,7 @@ def render_ai_recommendations_page(
 
             for i, (cat, name, _) in enumerate(AI_REC_SECTIONS):
                 st.button(
-                    f"{i + 1}  {AI_REC_SHORT_LABELS[i]}",
+                    f"{i + 1}.  {AI_REC_SHORT_LABELS[i]}",
                     key=f"ai_rec_nav_{i}",
                     use_container_width=True,
                     type="primary" if i == idx else "secondary",
