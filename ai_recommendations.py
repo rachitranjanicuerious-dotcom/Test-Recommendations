@@ -2432,6 +2432,7 @@ def _render_portfolio_insights(recommendations, analytics=None):
 def _render_jurisdiction_heatmap(items):
     """Heatmap of the Jurisdiction-wise Summary table."""
     import plotly.graph_objects as go
+    from plotly.subplots import make_subplots
 
     labels = []
     for item in items:
@@ -2439,42 +2440,66 @@ def _render_jurisdiction_heatmap(items):
         code = item["country_code"]
         labels.append(code if name == code else f"{name} ({code})")
 
-    columns = ["H / M+", "L / NR", "Total"]
-    values = [
-        [
-            item["high_concern_patents"],
-            item["lower_concern_patents"],
-            item["total_patents"],
-        ]
-        for item in items
+    columns = [
+        # title, field, colour scale (low -> high)
+        ("H / M+", "high_concern_patents", ["#FFF3EE", "#F4512A"]),
+        ("L / NR", "lower_concern_patents", ["#EEF4FB", "#2474B5"]),
+        ("Total", "total_patents", ["#F1F2F4", "#5B6573"]),
     ]
 
-    figure = go.Figure(
-        go.Heatmap(
-            z=values,
-            x=columns,
-            y=labels,
-            text=values,
-            texttemplate="%{text}",
-            textfont={"size": 14},
-            colorscale=[[0.0, "#FFF3EE"], [1.0, "#F4512A"]],
-            zmin=0,
-            xgap=3,
-            ygap=3,
-            colorbar={"title": "Publications"},
-            hovertemplate="%{y}<br>%{x}: %{z}<extra></extra>",
+    figure = make_subplots(
+        rows=1,
+        cols=len(columns),
+        shared_yaxes=True,
+        horizontal_spacing=0.015,
+    )
+
+    for position, (title, field, scale) in enumerate(columns, start=1):
+
+        values = [[item[field]] for item in items]
+        top_value = max([row[0] for row in values] + [1])
+
+        figure.add_trace(
+            go.Heatmap(
+                z=values,
+                x=[title],
+                y=labels,
+                text=values,
+                texttemplate="%{text}",
+                textfont={"size": 15},
+                colorscale=[[0.0, scale[0]], [1.0, scale[1]]],
+                zmin=0,
+                zmax=top_value,
+                xgap=3,
+                ygap=3,
+                showscale=False,
+                hovertemplate=(
+                    "%{y}<br>" + title + ": %{z}<extra></extra>"
+                ),
+            ),
+            row=1,
+            col=position,
         )
+
+    figure.update_xaxes(
+        side="top",
+        showgrid=False,
+        automargin=True,
+        tickfont={"size": 14, "color": "#10243c"},
+    )
+    figure.update_yaxes(
+        autorange="reversed",
+        showgrid=False,
+        automargin=True,
+        tickfont={"size": 13, "color": "#10243c"},
     )
 
     figure.update_layout(
-        height=max(280, 42 * len(labels) + 120),
+        height=max(280, 46 * len(labels) + 110),
         margin={"l": 10, "r": 10, "t": 10, "b": 10},
         paper_bgcolor="#FFFFFF",
         plot_bgcolor="#FFFFFF",
         font={"color": "#10243c"},
-        xaxis={"side": "top", "showgrid": False, "tickfont": {"size": 13}},
-        yaxis={"autorange": "reversed", "showgrid": False,
-               "tickfont": {"size": 13}},
     )
 
     st.plotly_chart(figure, use_container_width=True, theme=None)
