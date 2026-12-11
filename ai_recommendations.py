@@ -936,7 +936,7 @@ JURISDICTION_NAMES = {
     "US": "United States",
     "IN": "India",
     "EP": "European Patent Office",
-    "WO": "WIPO / International PCT",
+    # "WO": "WIPO / International PCT",
     "CN": "China",
     "JP": "Japan",
     "KR": "South Korea",
